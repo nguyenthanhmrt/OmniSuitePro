@@ -3,6 +3,7 @@ package com.omnisuite.pro.ui.screens
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,9 +38,13 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatAlignLeft
@@ -54,6 +59,7 @@ import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Redo
@@ -66,9 +72,13 @@ import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Toc
 import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +91,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +101,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -141,13 +153,20 @@ fun DocxEditorScreen(
     var blocks by remember { mutableStateOf<List<DocBlock>>(emptyList()) }
     var selectedIdx by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
-    var isDarkPaper by remember { mutableStateOf(g.isDark) }
+    var isEditMode by remember { mutableStateOf(false) }
+    var isDarkPaper by remember { mutableStateOf(false) } // Authentic bright paper by default on open
+    var zoomScale by remember { mutableFloatStateOf(1.0f) }
     var hasUnsaved by remember { mutableStateOf(false) }
 
-    // Undo / Redo stacks (max 30 snapshots)
+    // Ribbon state (3 focused tabs: 0=Chữ, 1=Đoạn, 2=Chèn & Khối)
+    var activeRibbonTab by remember { mutableIntStateOf(0) }
+    var ribbonExpanded by remember { mutableStateOf(true) }
+
+    // Undo / Redo stacks
     val undoStack = remember { mutableStateListOf<List<DocBlock>>() }
     val redoStack = remember { mutableStateListOf<List<DocBlock>>() }
 
+    var showMoreMenu by remember { mutableStateOf(false) }
     var showFindReplace by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
@@ -228,8 +247,7 @@ fun DocxEditorScreen(
 
     fun updateSelected(transform: (DocBlock) -> DocBlock) {
         if (selectedIdx !in blocks.indices) return
-        val next = blocks.mapIndexed { i, b -> if (i == selectedIdx) transform(b) else b }
-        commitBlocks(next)
+        commitBlocks(blocks.mapIndexed { i, b -> if (i == selectedIdx) transform(b) else b })
     }
 
     fun saveToFile(targetFile: File) {
@@ -271,11 +289,11 @@ fun DocxEditorScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Top Bar (Compact + Secondary action row)
+            // 1 Single Unified Top Bar (Clean Office Mobile style)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
@@ -289,266 +307,412 @@ fun DocxEditorScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text("$totalWords từ • ~${readMin}p đọc • ${blocks.size} khối", style = MaterialTheme.typography.labelMedium, color = g.textMuted)
+                    Text(
+                        text = (if (isEditMode) "Đang sửa" else "Chế độ Đọc") + " • $totalWords từ • ~${readMin}p",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isEditMode) g.accentCyan else g.textMuted
+                    )
                 }
-                IconButton(enabled = undoStack.isNotEmpty(), onClick = { performUndo() }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Undo, contentDescription = "Hoàn tác", tint = if (undoStack.isNotEmpty()) g.textPrimary else g.textMuted.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
-                }
-                IconButton(enabled = redoStack.isNotEmpty(), onClick = { performRedo() }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Redo, contentDescription = "Làm lại", tint = if (redoStack.isNotEmpty()) g.textPrimary else g.textMuted.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = { saveFile() }, modifier = Modifier.size(38.dp)) {
-                    Icon(Icons.Rounded.Save, contentDescription = "Lưu", tint = g.accentCyan)
-                }
-            }
 
-            // Secondary Quick Tools Strip (TTS, AI, Outline, Find/Replace, Dark Paper, Save As, Export PDF)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                DocQuickActionChip(
-                    icon = if (ttsState.isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.RecordVoiceOver,
-                    label = if (ttsState.isSpeaking) "Dừng đọc" else "Đọc TTS",
-                    tint = if (ttsState.isSpeaking) g.accentRose else g.accentEmerald
-                ) {
-                    if (ttsState.isSpeaking) OmniTtsController.stop() else OmniTtsController.speak(ctx, fullPlainText)
+                if (isEditMode) {
+                    IconButton(enabled = undoStack.isNotEmpty(), onClick = { performUndo() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Undo, contentDescription = "Hoàn tác", tint = if (undoStack.isNotEmpty()) g.textPrimary else g.textMuted.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(enabled = redoStack.isNotEmpty(), onClick = { performRedo() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Redo, contentDescription = "Làm lại", tint = if (redoStack.isNotEmpty()) g.textPrimary else g.textMuted.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(onClick = { saveFile() }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Save, contentDescription = "Lưu", tint = g.accentCyan, modifier = Modifier.size(20.dp))
+                    }
                 }
-                DocQuickActionChip(Icons.Rounded.AutoAwesome, "Trợ lý AI", g.accentViolet) { showAiDialog = true }
-                DocQuickActionChip(Icons.Rounded.Toc, "Mục lục", g.accentCyan) { showOutlineDialog = true }
-                DocQuickActionChip(Icons.Rounded.FindReplace, "Tìm/Thay", g.accentAmber) { showFindReplace = true }
-                DocQuickActionChip(if (isDarkPaper) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, if (isDarkPaper) "Giấy sáng" else "Giấy tối", g.textPrimary) {
-                    isDarkPaper = !isDarkPaper
-                }
-                DocQuickActionChip(Icons.Rounded.SaveAs, "Lưu tên mới", g.accentIndigo) { showSaveAsDialog = true }
-                DocQuickActionChip(Icons.Rounded.PictureAsPdf, "Xuất PDF", Color(0xFFEF4444)) { exportPdf() }
-            }
 
-            Spacer(Modifier.height(4.dp))
-
-            // Document Canvas
-            if (isLoading) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = g.accentCyan)
-                }
-            } else {
-                val paperBg = if (isDarkPaper) Color(0xFF0C1222) else Color(0xFFFFFFFF)
-                val defaultInk = if (isDarkPaper) Color(0xFFF1F5F9) else Color(0xFF0F172A)
-
-                LazyColumn(
-                    state = listState,
+                // Glowing Mode Toggle Pill: "Sửa" / "Xong"
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(paperBg)
-                        .border(1.dp, g.glassBorderTop, RoundedCornerShape(20.dp)),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isEditMode) g.accentEmerald.copy(alpha = 0.22f) else g.accentCyan.copy(alpha = 0.22f))
+                        .border(1.dp, if (isEditMode) g.accentEmerald else g.accentCyan, RoundedCornerShape(14.dp))
+                        .clickable { isEditMode = !isEditMode }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(blocks, key = { _, b -> b.id }) { idx, block ->
-                        val isSelected = idx == selectedIdx
-                        val borderColor = if (isSelected) g.accentCyan.copy(alpha = 0.7f) else Color.Transparent
+                    Icon(
+                        imageVector = if (isEditMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+                        contentDescription = null,
+                        tint = if (isEditMode) g.accentEmerald else g.accentCyan,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (isEditMode) "Xong" else "Sửa",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isEditMode) g.accentEmerald else g.accentCyan
+                    )
+                }
 
-                        // Compute automatic numbered list index
-                        val numberedOrdinal = if (block.type == DocBlockType.NUMBERED) {
-                            var c = 1
-                            var k = idx - 1
-                            while (k >= 0 && blocks[k].type == DocBlockType.NUMBERED) {
-                                c++
-                                k--
+                // Overflow Menu (TTS, AI, Outline, Find/Replace, Paper, Save As, Export PDF)
+                Box {
+                    IconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Thêm", tint = g.textPrimary)
+                    }
+                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(if (ttsState.isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.RecordVoiceOver, null, tint = g.accentEmerald) },
+                            text = { Text(if (ttsState.isSpeaking) "Dừng đọc TTS" else "Đọc to tài liệu (TTS)") },
+                            onClick = {
+                                showMoreMenu = false
+                                if (ttsState.isSpeaking) OmniTtsController.stop() else OmniTtsController.speak(ctx, fullPlainText)
                             }
-                            c
-                        } else 0
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = g.accentViolet) },
+                            text = { Text("Trợ lý AI (Tóm tắt / Dịch / Sửa)") },
+                            onClick = { showMoreMenu = false; showAiDialog = true }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Toc, null, tint = g.accentCyan) },
+                            text = { Text("Mục lục tự động") },
+                            onClick = { showMoreMenu = false; showOutlineDialog = true }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.FindReplace, null, tint = g.accentAmber) },
+                            text = { Text("Tìm & Thay thế") },
+                            onClick = { showMoreMenu = false; showFindReplace = true }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(if (isDarkPaper) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, null) },
+                            text = { Text(if (isDarkPaper) "Chuyển giấy Trắng chuẩn A4" else "Chuyển giấy Tối đọc đêm") },
+                            onClick = { showMoreMenu = false; isDarkPaper = !isDarkPaper }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.SaveAs, null, tint = g.accentIndigo) },
+                            text = { Text("Lưu bản sao (.docx)") },
+                            onClick = { showMoreMenu = false; showSaveAsDialog = true }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, null, tint = Color(0xFFEF4444)) },
+                            text = { Text("Xuất tài liệu ra PDF A4") },
+                            onClick = { showMoreMenu = false; exportPdf() }
+                        )
+                    }
+                }
+            }
 
-                        val highlightBg = if (block.highlightHex.length == 6) {
-                            runCatching { Color(android.graphics.Color.parseColor("#${block.highlightHex}")).copy(alpha = if (isDarkPaper) 0.35f else 0.75f) }
-                                .getOrDefault(Color.Transparent)
-                        } else Color.Transparent
+            // Main Paper Sheet Viewport (Takes 80%+ screen!)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (isLoading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = g.accentCyan)
+                    }
+                } else {
+                    val paperBg = if (isDarkPaper) Color(0xFF0E1525) else Color(0xFFFFFFFF)
+                    val defaultInk = if (isDarkPaper) Color(0xFFF1F5F9) else Color(0xFF111827)
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(highlightBg)
-                                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
-                                .clickable { selectedIdx = idx }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            when {
-                                block.type == DocBlockType.DIVIDER -> {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        thickness = 1.5.dp,
-                                        color = g.textMuted.copy(alpha = 0.5f)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = if (isEditMode) 8.dp else 12.dp, vertical = 4.dp)
+                            .shadow(elevation = 8.dp, shape = RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(paperBg)
+                            .border(1.dp, if (isDarkPaper) g.glassBorderTop else Color(0xFFE2E8F0), RoundedCornerShape(16.dp)),
+                        contentPadding = PaddingValues(
+                            horizontal = if (isEditMode) 16.dp else 22.dp,
+                            vertical = 22.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(blocks, key = { _, b -> b.id }) { idx, block ->
+                            val isSelected = isEditMode && idx == selectedIdx
+                            val numberedOrdinal = if (block.type == DocBlockType.NUMBERED) {
+                                var c = 1
+                                var k = idx - 1
+                                while (k >= 0 && blocks[k].type == DocBlockType.NUMBERED) {
+                                    c++; k--
+                                }
+                                c
+                            } else 0
+
+                            val highlightBg = if (block.highlightHex.length == 6) {
+                                runCatching {
+                                    Color(android.graphics.Color.parseColor("#${block.highlightHex}"))
+                                        .copy(alpha = if (isDarkPaper) 0.35f else 0.72f)
+                                }.getOrDefault(Color.Transparent)
+                            } else Color.Transparent
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected && highlightBg == Color.Transparent) g.accentCyan.copy(alpha = 0.08f) else highlightBg)
+                                    .clickable {
+                                        selectedIdx = idx
+                                    }
+                                    .padding(horizontal = if (isEditMode) 6.dp else 2.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                // Clean left-edge active indicator in Edit Mode (no boxy border clutter)
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(24.dp)
+                                            .clip(CircleShape)
+                                            .background(g.accentCyan)
                                     )
+                                    Spacer(Modifier.width(8.dp))
                                 }
 
-                                block.type == DocBlockType.IMAGE && block.imagePath.isNotBlank() -> {
-                                    val imgBmp = remember(block.imagePath) {
-                                        runCatching { BitmapFactory.decodeFile(block.imagePath) }.getOrNull()
-                                    }
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        if (imgBmp != null) {
-                                            Image(
-                                                bitmap = imgBmp.asImageBitmap(),
-                                                contentDescription = block.text,
-                                                contentScale = ContentScale.FillWidth,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    when {
+                                        block.type == DocBlockType.DIVIDER -> {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(vertical = 8.dp),
+                                                thickness = 1.5.dp,
+                                                color = if (isDarkPaper) Color(0xFF334155) else Color(0xFFCBD5E1)
                                             )
                                         }
-                                        BasicTextField(
-                                            value = block.text,
-                                            onValueChange = { cap ->
-                                                selectedIdx = idx
-                                                blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(text = cap) else b }
-                                                hasUnsaved = true
-                                            },
-                                            textStyle = TextStyle(color = g.textMuted, fontSize = 11.5.sp, fontStyle = FontStyle.Italic, textAlign = TextAlign.Center),
-                                            cursorBrush = SolidColor(g.accentCyan),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                }
 
-                                block.type == DocBlockType.TABLE -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                "Bảng (${block.tableRows.size}×${block.tableRows.firstOrNull()?.size ?: 0})",
-                                                fontSize = 11.sp,
-                                                color = g.accentCyan,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (isSelected) {
-                                                MiniTableBtn("+Hàng") {
-                                                    val cols = (block.tableRows.firstOrNull()?.size ?: 3).coerceAtLeast(1)
-                                                    val nextRows = block.tableRows + listOf(List(cols) { "" })
-                                                    commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = nextRows) else b })
-                                                }
-                                                MiniTableBtn("-Hàng") {
-                                                    if (block.tableRows.size > 1) {
-                                                        commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = b.tableRows.dropLast(1)) else b })
-                                                    }
-                                                }
-                                                MiniTableBtn("+Cột") {
-                                                    val nextRows = block.tableRows.mapIndexed { r, row ->
-                                                        row + if (r == 0) "Cột ${row.size + 1}" else ""
-                                                    }
-                                                    commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = nextRows) else b })
-                                                }
-                                                MiniTableBtn("-Cột") {
-                                                    if ((block.tableRows.firstOrNull()?.size ?: 0) > 1) {
-                                                        val nextRows = block.tableRows.map { it.dropLast(1) }
-                                                        commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = nextRows) else b })
-                                                    }
-                                                }
+                                        block.type == DocBlockType.IMAGE && block.imagePath.isNotBlank() -> {
+                                            val imgBmp = remember(block.imagePath) {
+                                                runCatching { BitmapFactory.decodeFile(block.imagePath) }.getOrNull()
                                             }
-                                        }
-                                        block.tableRows.forEachIndexed { rIdx, row ->
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                row.forEachIndexed { cIdx, cellVal ->
-                                                    BasicTextField(
-                                                        value = cellVal,
-                                                        onValueChange = { newVal ->
-                                                            selectedIdx = idx
-                                                            val newRows = block.tableRows.mapIndexed { ri, r ->
-                                                                if (ri == rIdx) r.mapIndexed { ci, cv -> if (ci == cIdx) newVal else cv } else r
-                                                            }
-                                                            blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = newRows) else b }
-                                                            hasUnsaved = true
-                                                        },
-                                                        textStyle = TextStyle(
-                                                            color = defaultInk,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = if (rIdx == 0) FontWeight.Bold else FontWeight.Normal
-                                                        ),
-                                                        cursorBrush = SolidColor(g.accentCyan),
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .border(1.dp, g.textMuted.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                                                            .background(if (rIdx == 0) g.accentCyan.copy(alpha = 0.14f) else Color.Transparent)
-                                                            .padding(6.dp)
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                if (imgBmp != null) {
+                                                    Image(
+                                                        bitmap = imgBmp.asImageBitmap(),
+                                                        contentDescription = block.text,
+                                                        contentScale = ContentScale.FillWidth,
+                                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                                                     )
                                                 }
+                                                if (isEditMode) {
+                                                    BasicTextField(
+                                                        value = block.text,
+                                                        onValueChange = { cap ->
+                                                            selectedIdx = idx
+                                                            blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(text = cap) else b }
+                                                            hasUnsaved = true
+                                                        },
+                                                        textStyle = TextStyle(color = g.textMuted, fontSize = 11.5.sp, fontStyle = FontStyle.Italic, textAlign = TextAlign.Center),
+                                                        cursorBrush = SolidColor(g.accentCyan),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                } else if (block.text.isNotBlank()) {
+                                                    Text(block.text, color = g.textMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                                                }
                                             }
                                         }
-                                    }
-                                }
 
-                                else -> {
-                                    val textColor = if (block.colorHex == "FFFFFF" || block.colorHex.length != 6) {
-                                        defaultInk
-                                    } else {
-                                        runCatching { Color(android.graphics.Color.parseColor("#${block.colorHex}")) }.getOrDefault(defaultInk)
-                                    }
-                                    val resolvedSize = when {
-                                        block.fontSizeSp in 10..32 -> block.fontSizeSp.sp
-                                        block.type == DocBlockType.HEADING1 -> 22.sp
-                                        block.type == DocBlockType.HEADING2 -> 17.5.sp
-                                        block.type == DocBlockType.QUOTE -> 15.sp
-                                        else -> 15.sp
-                                    }
-                                    val textAlign = when (block.alignment) {
-                                        DocAlignment.CENTER -> TextAlign.Center
-                                        DocAlignment.RIGHT -> TextAlign.End
-                                        DocAlignment.LEFT -> TextAlign.Start
-                                    }
-                                    val decoration = when {
-                                        block.underline && block.strikethrough -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
-                                        block.underline -> TextDecoration.Underline
-                                        block.strikethrough -> TextDecoration.LineThrough
-                                        else -> TextDecoration.None
-                                    }
-
-                                    Row(verticalAlignment = Alignment.Top) {
-                                        if (block.type == DocBlockType.QUOTE) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(4.dp)
-                                                    .height(26.dp)
-                                                    .clip(CircleShape)
-                                                    .background(g.accentCyan)
-                                            )
-                                            Spacer(Modifier.width(10.dp))
-                                        } else if (block.type == DocBlockType.BULLET) {
-                                            Text("•  ", color = g.accentCyan, fontSize = resolvedSize, fontWeight = FontWeight.Bold)
-                                        } else if (block.type == DocBlockType.NUMBERED) {
-                                            Text("$numberedOrdinal.  ", color = g.accentCyan, fontSize = resolvedSize, fontWeight = FontWeight.Bold)
+                                        block.type == DocBlockType.TABLE -> {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                if (isSelected) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            "Bảng ${block.tableRows.size}×${block.tableRows.firstOrNull()?.size ?: 0}",
+                                                            fontSize = 11.sp,
+                                                            color = g.accentCyan,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        MiniTableBtn("+Hàng") {
+                                                            val cols = (block.tableRows.firstOrNull()?.size ?: 3).coerceAtLeast(1)
+                                                            commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = b.tableRows + listOf(List(cols) { "" })) else b })
+                                                        }
+                                                        MiniTableBtn("-Hàng") {
+                                                            if (block.tableRows.size > 1) commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = b.tableRows.dropLast(1)) else b })
+                                                        }
+                                                        MiniTableBtn("+Cột") {
+                                                            val nextRows = block.tableRows.mapIndexed { r, row -> row + if (r == 0) "Cột ${row.size + 1}" else "" }
+                                                            commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = nextRows) else b })
+                                                        }
+                                                        MiniTableBtn("-Cột") {
+                                                            if ((block.tableRows.firstOrNull()?.size ?: 0) > 1) {
+                                                                commitBlocks(blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = b.tableRows.map { it.dropLast(1) }) else b })
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .border(1.dp, if (isDarkPaper) Color(0xFF334155) else Color(0xFFCBD5E1), RoundedCornerShape(8.dp))
+                                                ) {
+                                                    block.tableRows.forEachIndexed { rIdx, row ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .background(
+                                                                    when {
+                                                                        rIdx == 0 -> if (isDarkPaper) Color(0xFF1E293B) else Color(0xFFEFF6FF)
+                                                                        rIdx % 2 == 1 -> Color.Transparent
+                                                                        else -> if (isDarkPaper) Color(0xFF131D31) else Color(0xFFF8FAFC)
+                                                                    }
+                                                                )
+                                                        ) {
+                                                            row.forEachIndexed { cIdx, cellVal ->
+                                                                val cellStyle = TextStyle(
+                                                                    color = defaultInk,
+                                                                    fontSize = (13f * zoomScale).sp,
+                                                                    fontWeight = if (rIdx == 0) FontWeight.Bold else FontWeight.Normal
+                                                                )
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .border(0.5.dp, if (isDarkPaper) Color(0xFF334155) else Color(0xFFE2E8F0))
+                                                                        .padding(horizontal = 8.dp, vertical = 7.dp)
+                                                                ) {
+                                                                    if (isEditMode) {
+                                                                        BasicTextField(
+                                                                            value = cellVal,
+                                                                            onValueChange = { newVal ->
+                                                                                selectedIdx = idx
+                                                                                val newRows = block.tableRows.mapIndexed { ri, r ->
+                                                                                    if (ri == rIdx) r.mapIndexed { ci, cv -> if (ci == cIdx) newVal else cv } else r
+                                                                                }
+                                                                                blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(tableRows = newRows) else b }
+                                                                                hasUnsaved = true
+                                                                            },
+                                                                            textStyle = cellStyle,
+                                                                            cursorBrush = SolidColor(g.accentCyan),
+                                                                            modifier = Modifier.fillMaxWidth()
+                                                                        )
+                                                                    } else {
+                                                                        Text(cellVal, style = cellStyle)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
 
-                                        BasicTextField(
-                                            value = block.text,
-                                            onValueChange = { txt ->
-                                                selectedIdx = idx
-                                                blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(text = txt) else b }
-                                                hasUnsaved = true
-                                            },
-                                            textStyle = TextStyle(
+                                        else -> {
+                                            val textColor = if (block.colorHex == "FFFFFF" || block.colorHex.length != 6) {
+                                                defaultInk
+                                            } else {
+                                                runCatching { Color(android.graphics.Color.parseColor("#${block.colorHex}")) }.getOrDefault(defaultInk)
+                                            }
+                                            val baseSp = when {
+                                                block.fontSizeSp in 10..32 -> block.fontSizeSp.toFloat()
+                                                block.type == DocBlockType.HEADING1 -> 23f
+                                                block.type == DocBlockType.HEADING2 -> 18f
+                                                else -> 15.5f
+                                            }
+                                            val resolvedSize = (baseSp * zoomScale).sp
+                                            val textAlign = when (block.alignment) {
+                                                DocAlignment.CENTER -> TextAlign.Center
+                                                DocAlignment.RIGHT -> TextAlign.End
+                                                DocAlignment.LEFT -> TextAlign.Start
+                                            }
+                                            val decoration = when {
+                                                block.underline && block.strikethrough -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                                                block.underline -> TextDecoration.Underline
+                                                block.strikethrough -> TextDecoration.LineThrough
+                                                else -> TextDecoration.None
+                                            }
+                                            val composedStyle = TextStyle(
                                                 color = textColor,
                                                 fontSize = resolvedSize,
                                                 fontWeight = if (block.bold || block.type == DocBlockType.HEADING1 || block.type == DocBlockType.HEADING2) FontWeight.Bold else FontWeight.Normal,
                                                 fontStyle = if (block.italic || block.type == DocBlockType.QUOTE) FontStyle.Italic else FontStyle.Normal,
                                                 textDecoration = decoration,
                                                 textAlign = textAlign,
-                                                lineHeight = resolvedSize * 1.45f
-                                            ),
-                                            cursorBrush = SolidColor(g.accentCyan),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                                lineHeight = resolvedSize * 1.52f
+                                            )
+
+                                            Row(verticalAlignment = Alignment.Top) {
+                                                if (block.type == DocBlockType.QUOTE) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(4.dp)
+                                                            .height(26.dp)
+                                                            .clip(CircleShape)
+                                                            .background(g.accentCyan)
+                                                    )
+                                                    Spacer(Modifier.width(10.dp))
+                                                } else if (block.type == DocBlockType.BULLET) {
+                                                    Text("•  ", color = g.accentCyan, fontSize = resolvedSize, fontWeight = FontWeight.Bold)
+                                                } else if (block.type == DocBlockType.NUMBERED) {
+                                                    Text("$numberedOrdinal.  ", color = g.accentCyan, fontSize = resolvedSize, fontWeight = FontWeight.Bold)
+                                                }
+
+                                                if (isEditMode) {
+                                                    BasicTextField(
+                                                        value = block.text,
+                                                        onValueChange = { txt ->
+                                                            selectedIdx = idx
+                                                            blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(text = txt) else b }
+                                                            hasUnsaved = true
+                                                        },
+                                                        textStyle = composedStyle,
+                                                        cursorBrush = SolidColor(g.accentCyan),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = block.text,
+                                                        style = composedStyle,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Clean Floating Reader Zoom & Quick Tools Pill in View Mode
+                    if (!isEditMode) {
+                        GlassCard(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp),
+                            cornerRadius = 24.dp,
+                            strong = true
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(onClick = { zoomScale = (zoomScale - 0.12f).coerceAtLeast(0.75f) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Thu nhỏ", tint = g.textPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                Text("${(zoomScale * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = g.accentCyan)
+                                IconButton(onClick = { zoomScale = (zoomScale + 0.12f).coerceAtMost(1.5f) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.ZoomIn, contentDescription = "Phóng to", tint = g.textPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                IconButton(onClick = { showOutlineDialog = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Toc, contentDescription = "Mục lục", tint = g.textPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { isDarkPaper = !isDarkPaper }, modifier = Modifier.size(32.dp)) {
+                                    Icon(if (isDarkPaper) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, contentDescription = "Nền giấy", tint = g.textPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = {
+                                    if (ttsState.isSpeaking) OmniTtsController.stop() else OmniTtsController.speak(ctx, fullPlainText)
+                                }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        if (ttsState.isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.RecordVoiceOver,
+                                        contentDescription = "Đọc TTS",
+                                        tint = if (ttsState.isSpeaking) g.accentRose else g.accentEmerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -556,172 +720,187 @@ fun DocxEditorScreen(
                 }
             }
 
-            // Pro 2-Row Liquid Glass Formatting Toolbar
-            val cur = blocks.getOrNull(selectedIdx)
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                cornerRadius = 18.dp,
-                strong = true
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    // Row 1: Typography, Lists, Quote, Divider, Alignment
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        ToolbarIcon(Icons.Rounded.FormatBold, cur?.bold == true) {
-                            updateSelected { it.copy(bold = !it.bold) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatItalic, cur?.italic == true) {
-                            updateSelected { it.copy(italic = !it.italic) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatUnderlined, cur?.underline == true) {
-                            updateSelected { it.copy(underline = !it.underline) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatStrikethrough, cur?.strikethrough == true) {
-                            updateSelected { it.copy(strikethrough = !it.strikethrough) }
-                        }
-                        ToolbarIcon(Icons.Rounded.TextDecrease, false) {
-                            updateSelected {
-                                val base = if (it.fontSizeSp in 10..32) it.fontSizeSp else 15
-                                it.copy(fontSizeSp = (base - 2).coerceAtLeast(10))
-                            }
-                        }
-                        ToolbarIcon(Icons.Rounded.TextIncrease, false) {
-                            updateSelected {
-                                val base = if (it.fontSizeSp in 10..32) it.fontSizeSp else 15
-                                it.copy(fontSizeSp = (base + 2).coerceAtMost(32))
-                            }
-                        }
-                        ToolbarIcon(Icons.Rounded.Title, cur?.type == DocBlockType.HEADING1 || cur?.type == DocBlockType.HEADING2) {
-                            updateSelected {
-                                val next = when (it.type) {
-                                    DocBlockType.PARAGRAPH -> DocBlockType.HEADING1
-                                    DocBlockType.HEADING1 -> DocBlockType.HEADING2
-                                    else -> DocBlockType.PARAGRAPH
-                                }
-                                it.copy(type = next, fontSizeSp = 0)
-                            }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatListBulleted, cur?.type == DocBlockType.BULLET) {
-                            updateSelected { it.copy(type = if (it.type == DocBlockType.BULLET) DocBlockType.PARAGRAPH else DocBlockType.BULLET) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatListNumbered, cur?.type == DocBlockType.NUMBERED) {
-                            updateSelected { it.copy(type = if (it.type == DocBlockType.NUMBERED) DocBlockType.PARAGRAPH else DocBlockType.NUMBERED) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatQuote, cur?.type == DocBlockType.QUOTE) {
-                            updateSelected { it.copy(type = if (it.type == DocBlockType.QUOTE) DocBlockType.PARAGRAPH else DocBlockType.QUOTE) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatAlignLeft, cur?.alignment == DocAlignment.LEFT) {
-                            updateSelected { it.copy(alignment = DocAlignment.LEFT) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatAlignCenter, cur?.alignment == DocAlignment.CENTER) {
-                            updateSelected { it.copy(alignment = DocAlignment.CENTER) }
-                        }
-                        ToolbarIcon(Icons.Rounded.FormatAlignRight, cur?.alignment == DocAlignment.RIGHT) {
-                            updateSelected { it.copy(alignment = DocAlignment.RIGHT) }
-                        }
-                    }
-
-                    // Row 2: Text Colors, Highlights, Block Reorder/Duplicate, Insert Paragraph/Divider/Image/Table/Delete
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text("Chữ:", fontSize = 10.sp, color = g.textMuted)
-                        listOf("FFFFFF", "38BDF8", "EF4444", "10B981", "F59E0B", "A855F7").forEach { hex ->
-                            val c = if (hex == "FFFFFF") g.textPrimary else Color(android.graphics.Color.parseColor("#$hex"))
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(c)
-                                    .border(if (cur?.colorHex == hex) 2.dp else 1.dp, if (cur?.colorHex == hex) g.accentCyan else g.glassBorderTop, CircleShape)
-                                    .clickable { updateSelected { it.copy(colorHex = hex) } }
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text("Nền:", fontSize = 10.sp, color = g.textMuted)
-                        listOf("", "FEF08A", "BAE6FD", "BBF7D0", "FECDD3").forEach { hi ->
-                            val c = if (hi.isEmpty()) Color.Transparent else Color(android.graphics.Color.parseColor("#$hi"))
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(c)
-                                    .border(if (cur?.highlightHex == hi) 2.dp else 1.dp, if (cur?.highlightHex == hi) g.accentCyan else g.textMuted, RoundedCornerShape(5.dp))
-                                    .clickable { updateSelected { it.copy(highlightHex = hi) } },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (hi.isEmpty()) Text("×", fontSize = 10.sp, color = g.textMuted)
-                            }
-                        }
-
-                        Spacer(Modifier.width(4.dp))
-                        ToolbarIcon(Icons.Rounded.ArrowUpward, false) {
-                            if (selectedIdx > 0 && selectedIdx in blocks.indices) {
-                                val next = blocks.toMutableList()
-                                val item = next.removeAt(selectedIdx)
-                                next.add(selectedIdx - 1, item)
-                                commitBlocks(next)
-                                selectedIdx--
-                            }
-                        }
-                        ToolbarIcon(Icons.Rounded.ArrowDownward, false) {
-                            if (selectedIdx in 0 until blocks.lastIndex) {
-                                val next = blocks.toMutableList()
-                                val item = next.removeAt(selectedIdx)
-                                next.add(selectedIdx + 1, item)
-                                commitBlocks(next)
-                                selectedIdx++
-                            }
-                        }
-                        ToolbarIcon(Icons.Rounded.ContentCopy, false) {
-                            if (selectedIdx in blocks.indices) {
-                                val dup = blocks[selectedIdx].copy(id = UUID.randomUUID().toString())
-                                val next = blocks.toMutableList().apply { add(selectedIdx + 1, dup) }
-                                commitBlocks(next)
-                                selectedIdx++
-                            }
-                        }
-                        ToolbarIcon(Icons.Rounded.Add, false) {
-                            val insertAt = (selectedIdx + 1).coerceIn(0, blocks.size)
-                            val next = blocks.toMutableList().apply { add(insertAt, DocBlock(text = "")) }
-                            commitBlocks(next)
-                            selectedIdx = insertAt
-                        }
-                        ToolbarIcon(Icons.Rounded.HorizontalRule, false) {
-                            val insertAt = (selectedIdx + 1).coerceIn(0, blocks.size)
-                            val next = blocks.toMutableList().apply { add(insertAt, DocBlock(type = DocBlockType.DIVIDER)) }
-                            commitBlocks(next)
-                            selectedIdx = insertAt
-                        }
-                        ToolbarIcon(Icons.Rounded.Image, false) {
-                            imagePicker.launch(arrayOf("image/*"))
-                        }
-                        ToolbarIcon(Icons.Rounded.TableChart, false) {
-                            val insertAt = (selectedIdx + 1).coerceIn(0, blocks.size)
-                            val tbl = DocBlock(
-                                type = DocBlockType.TABLE,
-                                tableRows = listOf(
-                                    listOf("Cột 1", "Cột 2", "Cột 3"),
-                                    listOf("Dữ liệu 1", "Dữ liệu 2", "Dữ liệu 3"),
-                                    listOf("", "", "")
+            // Contextual Collapsible 3-Tab Ribbon (Only shown in Edit Mode!)
+            AnimatedVisibility(visible = isEditMode) {
+                val cur = blocks.getOrNull(selectedIdx)
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    cornerRadius = 18.dp,
+                    strong = true
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        // Ribbon Header Tabs + Collapse Button
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("Chữ", "Đoạn", "Chèn & Khối").forEachIndexed { idx, label ->
+                                val active = activeRibbonTab == idx && ribbonExpanded
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) g.accentCyan else g.textSecondary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) g.accentCyan.copy(alpha = 0.2f) else Color.Transparent)
+                                        .clickable {
+                                            activeRibbonTab = idx
+                                            ribbonExpanded = true
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
-                            )
-                            val next = blocks.toMutableList().apply { add(insertAt, tbl) }
-                            commitBlocks(next)
-                            selectedIdx = insertAt
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(onClick = { ribbonExpanded = !ribbonExpanded }, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    if (ribbonExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                                    contentDescription = "Thu gọn thanh công cụ",
+                                    tint = g.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                        ToolbarIcon(Icons.Rounded.DeleteOutline, false) {
-                            if (blocks.size > 1 && selectedIdx in blocks.indices) {
-                                val next = blocks.toMutableList().apply { removeAt(selectedIdx) }
-                                commitBlocks(next)
-                                selectedIdx = (selectedIdx - 1).coerceAtLeast(0)
+
+                        AnimatedVisibility(visible = ribbonExpanded) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(top = 4.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                when (activeRibbonTab) {
+                                    0 -> { // Chữ
+                                        ToolbarIcon(Icons.Rounded.FormatBold, cur?.bold == true) { updateSelected { it.copy(bold = !it.bold) } }
+                                        ToolbarIcon(Icons.Rounded.FormatItalic, cur?.italic == true) { updateSelected { it.copy(italic = !it.italic) } }
+                                        ToolbarIcon(Icons.Rounded.FormatUnderlined, cur?.underline == true) { updateSelected { it.copy(underline = !it.underline) } }
+                                        ToolbarIcon(Icons.Rounded.FormatStrikethrough, cur?.strikethrough == true) { updateSelected { it.copy(strikethrough = !it.strikethrough) } }
+                                        ToolbarIcon(Icons.Rounded.TextDecrease, false) {
+                                            updateSelected {
+                                                val base = if (it.fontSizeSp in 10..32) it.fontSizeSp else 15
+                                                it.copy(fontSizeSp = (base - 2).coerceAtLeast(10))
+                                            }
+                                        }
+                                        ToolbarIcon(Icons.Rounded.TextIncrease, false) {
+                                            updateSelected {
+                                                val base = if (it.fontSizeSp in 10..32) it.fontSizeSp else 15
+                                                it.copy(fontSizeSp = (base + 2).coerceAtMost(32))
+                                            }
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        listOf("FFFFFF", "2563EB", "EF4444", "059669", "D97706", "7C3AED").forEach { hex ->
+                                            val c = if (hex == "FFFFFF") g.textPrimary else Color(android.graphics.Color.parseColor("#$hex"))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(c)
+                                                    .border(if (cur?.colorHex == hex) 2.dp else 1.dp, if (cur?.colorHex == hex) g.accentCyan else g.glassBorderTop, CircleShape)
+                                                    .clickable { updateSelected { it.copy(colorHex = hex) } }
+                                            )
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        listOf("", "FEF08A", "BAE6FD", "BBF7D0", "FECDD3").forEach { hi ->
+                                            val c = if (hi.isEmpty()) Color.Transparent else Color(android.graphics.Color.parseColor("#$hi"))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(c)
+                                                    .border(if (cur?.highlightHex == hi) 2.dp else 1.dp, if (cur?.highlightHex == hi) g.accentCyan else g.textMuted, RoundedCornerShape(5.dp))
+                                                    .clickable { updateSelected { it.copy(highlightHex = hi) } },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (hi.isEmpty()) Text("×", fontSize = 10.sp, color = g.textMuted)
+                                            }
+                                        }
+                                    }
+
+                                    1 -> { // Đoạn
+                                        ToolbarIcon(Icons.Rounded.Title, cur?.type == DocBlockType.HEADING1 || cur?.type == DocBlockType.HEADING2) {
+                                            updateSelected {
+                                                val next = when (it.type) {
+                                                    DocBlockType.PARAGRAPH -> DocBlockType.HEADING1
+                                                    DocBlockType.HEADING1 -> DocBlockType.HEADING2
+                                                    else -> DocBlockType.PARAGRAPH
+                                                }
+                                                it.copy(type = next, fontSizeSp = 0)
+                                            }
+                                        }
+                                        ToolbarIcon(Icons.Rounded.FormatListBulleted, cur?.type == DocBlockType.BULLET) {
+                                            updateSelected { it.copy(type = if (it.type == DocBlockType.BULLET) DocBlockType.PARAGRAPH else DocBlockType.BULLET) }
+                                        }
+                                        ToolbarIcon(Icons.Rounded.FormatListNumbered, cur?.type == DocBlockType.NUMBERED) {
+                                            updateSelected { it.copy(type = if (it.type == DocBlockType.NUMBERED) DocBlockType.PARAGRAPH else DocBlockType.NUMBERED) }
+                                        }
+                                        ToolbarIcon(Icons.Rounded.FormatQuote, cur?.type == DocBlockType.QUOTE) {
+                                            updateSelected { it.copy(type = if (it.type == DocBlockType.QUOTE) DocBlockType.PARAGRAPH else DocBlockType.QUOTE) }
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        ToolbarIcon(Icons.Rounded.FormatAlignLeft, cur?.alignment == DocAlignment.LEFT) { updateSelected { it.copy(alignment = DocAlignment.LEFT) } }
+                                        ToolbarIcon(Icons.Rounded.FormatAlignCenter, cur?.alignment == DocAlignment.CENTER) { updateSelected { it.copy(alignment = DocAlignment.CENTER) } }
+                                        ToolbarIcon(Icons.Rounded.FormatAlignRight, cur?.alignment == DocAlignment.RIGHT) { updateSelected { it.copy(alignment = DocAlignment.RIGHT) } }
+                                    }
+
+                                    else -> { // Chèn & Khối
+                                        ToolbarIcon(Icons.Rounded.Add, false) {
+                                            val insertAt = (selectedIdx + 1).coerceIn(0, blocks.size)
+                                            commitBlocks(blocks.toMutableList().apply { add(insertAt, DocBlock(text = "")) })
+                                            selectedIdx = insertAt
+                                        }
+                                        ToolbarIcon(Icons.Rounded.TableChart, false) {
+                                            val insertAt = (selectedIdx + 1).coerceIn(0, blocks.size)
+                                            val tbl = DocBlock(
+                                                type = DocBlockType.TABLE,
+                                                tableRows = listOf(listOf("Cột 1", "Cột 2", "Cột 3"), listOf("", "", ""), listOf("", "", ""))
+                                            )
+                                            commitBlocks(blocks.toMutableList().apply { add(insertAt, tbl) })
+                                            selectedIdx = insertAt
+                                        }
+                                        ToolbarIcon(Icons.Rounded.Image, false) { imagePicker.launch(arrayOf("image/*")) }
+                                        ToolbarIcon(Icons.Rounded.HorizontalRule, false) {
+                                            val insertAt = (selectedIdx + 1).coerceIn(0, blocks.size)
+                                            commitBlocks(blocks.toMutableList().apply { add(insertAt, DocBlock(type = DocBlockType.DIVIDER)) })
+                                            selectedIdx = insertAt
+                                        }
+                                        ToolbarIcon(Icons.Rounded.ArrowUpward, false) {
+                                            if (selectedIdx > 0 && selectedIdx in blocks.indices) {
+                                                val next = blocks.toMutableList()
+                                                val item = next.removeAt(selectedIdx)
+                                                next.add(selectedIdx - 1, item)
+                                                commitBlocks(next)
+                                                selectedIdx--
+                                            }
+                                        }
+                                        ToolbarIcon(Icons.Rounded.ArrowDownward, false) {
+                                            if (selectedIdx in 0 until blocks.lastIndex) {
+                                                val next = blocks.toMutableList()
+                                                val item = next.removeAt(selectedIdx)
+                                                next.add(selectedIdx + 1, item)
+                                                commitBlocks(next)
+                                                selectedIdx++
+                                            }
+                                        }
+                                        ToolbarIcon(Icons.Rounded.ContentCopy, false) {
+                                            if (selectedIdx in blocks.indices) {
+                                                val dup = blocks[selectedIdx].copy(id = UUID.randomUUID().toString())
+                                                commitBlocks(blocks.toMutableList().apply { add(selectedIdx + 1, dup) })
+                                                selectedIdx++
+                                            }
+                                        }
+                                        ToolbarIcon(Icons.Rounded.DeleteOutline, false) {
+                                            if (blocks.size > 1 && selectedIdx in blocks.indices) {
+                                                commitBlocks(blocks.toMutableList().apply { removeAt(selectedIdx) })
+                                                selectedIdx = (selectedIdx - 1).coerceAtLeast(0)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -730,7 +909,7 @@ fun DocxEditorScreen(
         }
     }
 
-    // Document Outline Dialog (Mục lục tự động)
+    // Dialogs (Outline, Save As, Find/Replace, AI)
     if (showOutlineDialog) {
         val headings = blocks.mapIndexedNotNull { idx, b ->
             if (b.type == DocBlockType.HEADING1 || b.type == DocBlockType.HEADING2) idx to b else null
@@ -740,7 +919,7 @@ fun DocxEditorScreen(
             title = { Text("Mục lục tự động (${headings.size})") },
             text = {
                 if (headings.isEmpty()) {
-                    Text("Tài liệu chưa có Tiêu đề 1 / Tiêu đề 2 nào. Hãy bấm nút T để tạo tiêu đề.")
+                    Text("Tài liệu chưa có Tiêu đề 1 / Tiêu đề 2 nào.")
                 } else {
                     LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(headings) { _, (blockIdx, hBlock) ->
@@ -768,24 +947,15 @@ fun DocxEditorScreen(
         )
     }
 
-    // Save As Dialog
     if (showSaveAsDialog) {
         AlertDialog(
             onDismissRequest = { showSaveAsDialog = false },
             title = { Text("Lưu bản sao (.docx)") },
-            text = {
-                OutlinedTextField(
-                    value = saveAsName,
-                    onValueChange = { saveAsName = it },
-                    label = { Text("Tên tệp mới") },
-                    singleLine = true
-                )
-            },
+            text = { OutlinedTextField(value = saveAsName, onValueChange = { saveAsName = it }, label = { Text("Tên tệp mới") }, singleLine = true) },
             confirmButton = {
                 Button(enabled = saveAsName.isNotBlank(), onClick = {
                     val safe = saveAsName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                    val target = File(repo.getWorkspaceDir(), "$safe.docx")
-                    saveToFile(target)
+                    saveToFile(File(repo.getWorkspaceDir(), "$safe.docx"))
                     showSaveAsDialog = false
                 }) { Text("Lưu mới") }
             },
@@ -831,29 +1001,6 @@ fun DocxEditorScreen(
                 onMessage("Đã chèn nội dung từ Trợ lý AI")
             }
         )
-    }
-}
-
-@Composable
-private fun DocQuickActionChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color,
-    onClick: () -> Unit
-) {
-    val g = LocalLiquidGlass.current
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(g.glassSurface)
-            .border(1.dp, g.glassBorderBottom, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label, fontSize = 11.5.sp, color = g.textPrimary)
     }
 }
 

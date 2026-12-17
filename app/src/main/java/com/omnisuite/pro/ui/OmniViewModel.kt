@@ -323,6 +323,27 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeViewer = ActiveViewer.Scanner) }
     }
 
+    fun openMediaConverter(initialTab: Int = 0, preselected: OmniFileItem? = null) {
+        _uiState.update { it.copy(activeViewer = ActiveViewer.MediaConverter(initialTab, preselected)) }
+    }
+
+    fun openCreatedMediaFile(file: File, category: FileCategory) {
+        refreshFiles()
+        openFile(
+            OmniFileItem(
+                id = file.absolutePath,
+                name = file.name,
+                path = file.absolutePath,
+                uriString = Uri.fromFile(file).toString(),
+                extension = file.extension.lowercase(),
+                mimeType = repo.defaultMimeForCategory(category),
+                sizeBytes = file.length(),
+                lastModified = file.lastModified(),
+                category = category
+            )
+        )
+    }
+
     fun openGeneratedPdf(file: File) {
         refreshFiles()
         openFile(

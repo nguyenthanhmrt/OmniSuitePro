@@ -133,6 +133,7 @@ sealed class ActiveViewer {
     data class Music(val track: OmniFileItem, val queue: List<OmniFileItem>) : ActiveViewer()
     data class Zip(val file: OmniFileItem) : ActiveViewer()
     data object Scanner : ActiveViewer()
+    data class MediaConverter(val initialTab: Int = 0, val preselectedFile: OmniFileItem? = null) : ActiveViewer()
 }
 
 fun formatFileSize(bytes: Long): String {

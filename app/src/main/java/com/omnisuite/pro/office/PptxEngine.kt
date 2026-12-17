@@ -36,12 +36,20 @@ enum class SlideTheme(
     EXECUTIVE_LIGHT("Tối Giản Sáng", "#F8FAFC", "#E2E8F0", "#0F172A", "#334155", "#2563EB")
 }
 
+enum class SlideLayoutType(val labelVi: String) {
+    TITLE_BODY("Tiêu đề + Ý chính"),
+    TITLE_COVER("Trang bìa trung tâm"),
+    TWO_COLUMN("Chia 2 cột"),
+    BIG_QUOTE("Trích dẫn nổi bật")
+}
+
 data class SlideItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val bodyLines: List<String>,
     val notes: String = "",
-    val theme: SlideTheme = SlideTheme.MIDNIGHT_GLASS
+    val theme: SlideTheme = SlideTheme.MIDNIGHT_GLASS,
+    val layout: SlideLayoutType = SlideLayoutType.TITLE_BODY
 )
 
 data class PresentationModel(
@@ -178,33 +186,63 @@ object PptxEngine {
 
                 val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor(slide.theme.titleHex)
-                    textSize = 36f
+                    textSize = if (slide.layout == SlideLayoutType.TITLE_COVER) 44f else 36f
                     typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 }
+                val titleAlign = if (slide.layout == SlideLayoutType.TITLE_COVER || slide.layout == SlideLayoutType.BIG_QUOTE) {
+                    Layout.Alignment.ALIGN_CENTER
+                } else Layout.Alignment.ALIGN_NORMAL
                 val titleLayout = StaticLayout.Builder.obtain(slide.title, 0, slide.title.length, titlePaint, w - 112)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setAlignment(titleAlign)
                     .build()
+                val titleTop = if (slide.layout == SlideLayoutType.TITLE_COVER) 180f else 88f
                 canvas.save()
-                canvas.translate(56f, 88f)
+                canvas.translate(56f, titleTop)
                 titleLayout.draw(canvas)
                 canvas.restore()
 
                 val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor(slide.theme.bodyHex)
-                    textSize = 21f
+                    textSize = if (slide.layout == SlideLayoutType.BIG_QUOTE) 25f else 21f
+                    typeface = Typeface.create(Typeface.SANS_SERIF, if (slide.layout == SlideLayoutType.BIG_QUOTE) Typeface.ITALIC else Typeface.NORMAL)
                 }
-                var y = 108f + titleLayout.height + 24f
-                for (line in slide.bodyLines) {
-                    val bullet = "•  $line"
-                    val layout = StaticLayout.Builder.obtain(bullet, 0, bullet.length, bodyPaint, w - 128)
-                        .setLineSpacing(4f, 1.2f)
-                        .build()
-                    if (y + layout.height < h - 48f) {
-                        canvas.save()
-                        canvas.translate(64f, y)
-                        layout.draw(canvas)
-                        canvas.restore()
-                        y += layout.height + 14f
+                var y = titleTop + titleLayout.height + 28f
+                if (slide.layout == SlideLayoutType.TWO_COLUMN && slide.bodyLines.size >= 2) {
+                    val mid = (slide.bodyLines.size + 1) / 2
+                    val leftLines = slide.bodyLines.take(mid)
+                    val rightLines = slide.bodyLines.drop(mid)
+                    val colW = (w - 150) / 2
+                    var ly = y
+                    leftLines.forEach { line ->
+                        val l = StaticLayout.Builder.obtain("•  $line", 0, line.length + 3, bodyPaint, colW).setLineSpacing(4f, 1.18f).build()
+                        if (ly + l.height < h - 48f) {
+                            canvas.save(); canvas.translate(56f, ly); l.draw(canvas); canvas.restore()
+                            ly += l.height + 12f
+                        }
+                    }
+                    var ry = y
+                    rightLines.forEach { line ->
+                        val l = StaticLayout.Builder.obtain("•  $line", 0, line.length + 3, bodyPaint, colW).setLineSpacing(4f, 1.18f).build()
+                        if (ry + l.height < h - 48f) {
+                            canvas.save(); canvas.translate(56f + colW + 38f, ry); l.draw(canvas); canvas.restore()
+                            ry += l.height + 12f
+                        }
+                    }
+                } else {
+                    for (line in slide.bodyLines) {
+                        val prefix = if (slide.layout == SlideLayoutType.TITLE_COVER || slide.layout == SlideLayoutType.BIG_QUOTE) "" else "•  "
+                        val txt = "$prefix$line"
+                        val layout = StaticLayout.Builder.obtain(txt, 0, txt.length, bodyPaint, w - 128)
+                            .setAlignment(titleAlign)
+                            .setLineSpacing(4f, 1.2f)
+                            .build()
+                        if (y + layout.height < h - 48f) {
+                            canvas.save()
+                            canvas.translate(64f, y)
+                            layout.draw(canvas)
+                            canvas.restore()
+                            y += layout.height + 14f
+                        }
                     }
                 }
 

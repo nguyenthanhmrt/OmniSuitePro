@@ -1,17 +1,20 @@
-# OmniSuite Pro v2.2.0
+# OmniSuite Pro v2.4.0
 
-Ứng dụng Android tổng hợp **Bộ Office Pro • PDF Studio • Quét Tài Liệu Camera • Ảnh • Video PiP • Nhạc Karaoke & EQ • AI & TTS • Truyền Tệp Wi-Fi LAN • Tự Động Cập Nhật GitHub • ZIP • Kho Bảo Mật AES-256** với giao diện **Kính Lỏng (Liquid Glass / Glassmorphism)** hỗ trợ **AMOLED Tối / Kính Sáng / 120Hz**.
+Ứng dụng Android tổng hợp **Bộ Office Pro (Bố cục Đọc/Sửa mới) • Studio Đổi Đuôi Video & Cắt/Ghép MP3 • PDF Studio • Quét Tài Liệu Camera • Ảnh • Video PiP • Nhạc Karaoke & EQ • AI & TTS • Truyền Tệp Wi-Fi LAN • Tự Động Cập Nhật GitHub • ZIP • Kho Bảo Mật AES-256** với giao diện **Kính Lỏng (Liquid Glass / Glassmorphism)** hỗ trợ **AMOLED Tối / Kính Sáng / 120Hz**.
 
 ![Giao diện Trang chủ, Office & Kho Bảo Mật](mockups/omnisuite_home_office_ui.jpg)
 ![Giao diện PDF Studio, Video Pro & Music Studio](mockups/omnisuite_pdf_media_ui.jpg)
 
-## Tính năng nổi bật (v2.2.0)
+## Tính năng nổi bật (v2.4.0)
 
-### 0. Tự Động Cập Nhật (GitHub Releases)
-- Tự động kiểm tra bản phát hành mới nhất từ GitHub Releases khi mở ứng dụng (có nút kiểm tra thủ công & công tắc bật/tắt ở tab Công cụ).
-- Tải trực tiếp file APK ngay trong ứng dụng với thanh tiến trình `%` và mở trình cài đặt nhanh qua `FileProvider`.
+### 0. Tự Động Cập Nhật (GitHub Releases) & Studio Đổi Đuôi/Cắt Media
+- **Tự động cập nhật**: Tự kiểm tra bản phát hành mới từ GitHub Releases khi mở app, tải APK trong ứng dụng có thanh tiến trình `%` và cài đặt trực tiếp.
+- **Đổi đuôi & Cắt Video (Media3 Transformer)**: Chuyển đổi **MP4 (H.264 / H.265 HEVC), WEBM (VP9), 3GP**, nén độ phân giải (`1080p / 720p / 480p`), cắt đoạn Video theo giây, tắt tiếng (Mute).
+- **Chuyển sang MP3 / M4A / WAV**: Bộ mã hóa **LAME MP3 (`128–320 kbps`)**, M4A AAC & WAV PCM Lossless từ bất kỳ Video hoặc tệp Nhạc nào.
+- **Cắt MP3 & Ghép Nhạc**: Cắt MP3 Lossless siêu tốc mức khung (hoặc DSP có **Fade In/Out**, chỉnh âm lượng `50%–200%`), nghe thử trực tiếp đoạn cắt, và **Ghép nhiều bài nhạc thành 1 tệp MP3**.
 
-### 1. Bộ Office Pro (Đọc • Chỉnh sửa • Tạo mới • Xuất PDF)
+### 1. Bộ Office Pro — Bố Cục Mở File & Chỉnh Sửa Mới (Word • Excel • PowerPoint)
+- **Mở file thoáng rộng (~80%+ màn hình)**: Mặc định mở ở Chế độ Đọc/Xem sạch sẽ, 1 thanh Top Bar duy nhất có nút `Sửa / Xong` 1 chạm & menu `⋮`; khi chỉnh sửa dùng **Ribbon 3 tab có thể thu gọn**.
 - **Word Studio Pro (`.docx`, `.doc`, `.rtf`)**:
   - Undo / Redo 30 bước, in đậm, in nghiêng, gạch chân, gạch ngang chữ, cỡ chữ (`10–32sp`), màu chữ, tô nền Highlight, căn lề, gạch đầu dòng, danh sách đánh số tự động `1. 2. 3.`, khối Trích dẫn (Quote), Đường kẻ phân cách (Divider).
   - Chèn hình ảnh trực tiếp vào tài liệu & PDF xuất ra, chỉnh sửa Bảng biểu động (`+Hàng`, `-Hàng`, `+Cột`, `-Cột`).

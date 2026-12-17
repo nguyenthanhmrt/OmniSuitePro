@@ -1,5 +1,10 @@
 -keep class com.omnisuite.pro.model.** { *; }
 -keep class com.omnisuite.pro.media.AudioPlaybackService { *; }
 -keep class androidx.media3.** { *; }
+-keep class de.sciss.jump3r.mp3.** { *; }
+-keep class de.sciss.jump3r.mpg.** { *; }
+-keep class de.sciss.jump3r.Main { *; }
 -dontwarn androidx.media3.**
 -dontwarn org.xmlpull.v1.**
+-dontwarn javax.sound.**
+-dontwarn de.sciss.jump3r.lowlevel.**

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CallMerge
@@ -30,12 +31,14 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TextSnippet
@@ -89,6 +92,7 @@ fun ToolsScreen(
     onCreateOfficeDoc: (FileCategory) -> Unit,
     onCreateWordTemplate: (WordTemplateType, String) -> Unit,
     onOpenScanner: () -> Unit,
+    onOpenMediaConverter: (Int) -> Unit,
     onOpenSystemPicker: () -> Unit,
     onMergePdfs: (List<OmniFileItem>, String) -> Unit,
     onSplitPdf: (OmniFileItem, String, String) -> Unit,
@@ -144,6 +148,31 @@ fun ToolsScreen(
         item {
             Text("Công cụ Pro & Cài đặt", style = MaterialTheme.typography.headlineMedium, color = g.textPrimary)
             Text("Bộ tạo Office, Công cụ PDF toàn năng & Tinh chỉnh giao diện", style = MaterialTheme.typography.labelMedium, color = g.textMuted)
+        }
+
+        // Media Converter & MP3 Cutter Pro
+        item {
+            Text("Chuyển Đổi Video • MP3 • Cắt & Ghép Nhạc", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MiniToolCard(Modifier.weight(1f), Icons.Rounded.SwapHoriz, g.accentCyan, "Đổi đuôi Video", "MP4/WEBM/Cắt") {
+                    onOpenMediaConverter(0)
+                }
+                MiniToolCard(Modifier.weight(1f), Icons.Rounded.AudioFile, g.accentViolet, "Sang MP3", "MP3/M4A/WAV") {
+                    onOpenMediaConverter(1)
+                }
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MiniToolCard(Modifier.weight(1f), Icons.Rounded.ContentCut, g.accentRose, "Cắt MP3", "Nhạc chuông/Fade") {
+                    onOpenMediaConverter(2)
+                }
+                MiniToolCard(Modifier.weight(1f), Icons.Rounded.LibraryMusic, g.accentEmerald, "Ghép Nhạc", "Gộp nhiều MP3") {
+                    onOpenMediaConverter(3)
+                }
+            }
         }
 
         // PDF & Scanner Pro Tools

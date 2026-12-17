@@ -12,8 +12,8 @@ android {
         applicationId = "com.omnisuite.pro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.2.0"
+        versionCode = 6
+        versionName = "2.4.0"
     }
 
     signingConfigs {
@@ -77,12 +77,17 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Media3 ExoPlayer & MediaSession for Video Pro & Background Music Studio
+    // Media3 ExoPlayer, Transformer & MediaSession for Video Pro, Converter & Music Studio
     val media3Version = "1.6.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-transformer:$media3Version")
+    implementation("androidx.media3:media3-effect:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
+
+    // Pure-Java LAME MP3 encoder (no JNI ABI bloat, real 128-320 kbps MP3)
+    implementation("de.sciss:jump3r:1.0.5")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 

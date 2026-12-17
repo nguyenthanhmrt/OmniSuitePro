@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -66,6 +67,7 @@ import com.omnisuite.pro.ui.screens.DocxEditorScreen
 import com.omnisuite.pro.ui.screens.FilesScreen
 import com.omnisuite.pro.ui.screens.HomeScreen
 import com.omnisuite.pro.ui.screens.ImageViewerScreen
+import com.omnisuite.pro.ui.screens.MediaConverterScreen
 import com.omnisuite.pro.ui.screens.MediaHubScreen
 import com.omnisuite.pro.ui.screens.MusicPlayerScreen
 import com.omnisuite.pro.ui.screens.PdfStudioScreen
@@ -309,6 +311,7 @@ private fun OmniSuiteRoot(
                                 },
                                 onCreateWordTemplate = { tpl, title -> viewModel.createWordFromTemplate(tpl, title) },
                                 onOpenScanner = { viewModel.openDocumentScanner() },
+                                onOpenMediaConverter = { tabIdx -> viewModel.openMediaConverter(tabIdx) },
                                 onOpenSystemPicker = openSystemPicker,
                                 onMergePdfs = { items, out -> viewModel.mergePdfs(items, out) },
                                 onSplitPdf = { item, range, out -> viewModel.splitPdf(item, range, out) },
@@ -442,6 +445,16 @@ private fun OmniSuiteRoot(
                 onClose = { viewModel.closeViewer() },
                 onMessage = { viewModel.showMessage(it) }
             )
+
+            is ActiveViewer.MediaConverter -> MediaConverterScreen(
+                allFiles = state.allFiles,
+                initialTab = viewer.initialTab,
+                preselectedFile = viewer.preselectedFile,
+                repo = viewModel.repo,
+                onOpenResultFile = { file, cat -> viewModel.openCreatedMediaFile(file, cat) },
+                onClose = { viewModel.closeViewer() },
+                onMessage = { viewModel.showMessage(it) }
+            )
         }
 
         SnackbarHost(
@@ -488,6 +501,13 @@ private fun OmniSuiteRoot(
                     ActionMenuRow(Icons.Rounded.OpenInNew, "Mở tệp", g.accentCyan) {
                         selectedFileForMenu = null
                         viewModel.openFile(item)
+                    }
+                    if (item.category == FileCategory.VIDEO || item.category == FileCategory.AUDIO) {
+                        ActionMenuRow(Icons.Rounded.SwapHoriz, "Đổi đuôi / Cắt MP3 & Video", g.accentViolet) {
+                            selectedFileForMenu = null
+                            val tab = if (item.category == FileCategory.VIDEO) 0 else 2
+                            viewModel.openMediaConverter(tab, item)
+                        }
                     }
                     ActionMenuRow(Icons.Rounded.Star, if (item.isFavorite) "Bỏ yêu thích" else "Thêm vào yêu thích", g.accentAmber) {
                         selectedFileForMenu = null
