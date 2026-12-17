@@ -20,7 +20,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -146,9 +151,10 @@ fun PdfStudioScreen(
     var showSignaturePad by remember { mutableStateOf(false) }
     var savedSignatureStrokes by remember { mutableStateOf<List<List<NormalizedPoint>>>(emptyList()) }
 
-    // Bookmarks & Page Organizer
+    // Bookmarks, Page Organizer & Overflow menu
     var bookmarkedPages by remember(fileItem.id) { mutableStateOf<Set<Int>>(emptySet()) }
     var showOrganizer by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(fileItem.id) {
         isLoading = true
@@ -246,33 +252,51 @@ fun PdfStudioScreen(
                         color = g.textMuted
                     )
                 }
-                IconButton(onClick = {
-                    bookmarkedPages = if (currentPage in bookmarkedPages) bookmarkedPages - currentPage else bookmarkedPages + currentPage
-                    onMessage(if (currentPage in bookmarkedPages) "Đã đánh dấu trang ${currentPage + 1}" else "Đã bỏ đánh dấu trang ${currentPage + 1}")
-                }) {
-                    Icon(
-                        imageVector = if (currentPage in bookmarkedPages) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        contentDescription = "Đánh dấu trang",
-                        tint = if (currentPage in bookmarkedPages) g.accentAmber else g.textSecondary
-                    )
+                IconButton(onClick = { undoLast() }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.Undo, contentDescription = "Hoàn tác", tint = g.textPrimary, modifier = Modifier.size(20.dp))
                 }
-                IconButton(enabled = pageCount > 0, onClick = { showOrganizer = true }) {
-                    Icon(Icons.Rounded.GridView, contentDescription = "Sắp xếp/Xoay/Xóa trang", tint = g.accentCyan)
-                }
-                IconButton(onClick = { invertNightMode = !invertNightMode }) {
-                    Icon(Icons.Rounded.DarkMode, contentDescription = "Đọc ban đêm", tint = if (invertNightMode) g.accentCyan else g.textSecondary)
-                }
-                IconButton(onClick = { exportCurrentPagePng() }) {
-                    Icon(Icons.Rounded.Image, contentDescription = "Xuất PNG", tint = g.accentViolet)
-                }
-                IconButton(onClick = { undoLast() }) {
-                    Icon(Icons.Rounded.Undo, contentDescription = "Hoàn tác", tint = g.textPrimary)
-                }
-                IconButton(enabled = !isSaving, onClick = { saveAnnotatedPdf() }) {
+                IconButton(enabled = !isSaving, onClick = { saveAnnotatedPdf() }, modifier = Modifier.size(36.dp)) {
                     if (isSaving) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = g.accentCyan)
                     } else {
-                        Icon(Icons.Rounded.Save, contentDescription = "Lưu PDF", tint = g.accentCyan)
+                        Icon(Icons.Rounded.Save, contentDescription = "Lưu PDF", tint = g.accentCyan, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Box {
+                    IconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Thêm", tint = g.textPrimary)
+                    }
+                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    if (currentPage in bookmarkedPages) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    null,
+                                    tint = g.accentAmber
+                                )
+                            },
+                            text = { Text(if (currentPage in bookmarkedPages) "Bỏ đánh dấu trang ${currentPage + 1}" else "Đánh dấu trang ${currentPage + 1}") },
+                            onClick = {
+                                showMoreMenu = false
+                                bookmarkedPages = if (currentPage in bookmarkedPages) bookmarkedPages - currentPage else bookmarkedPages + currentPage
+                                onMessage(if (currentPage in bookmarkedPages) "Đã đánh dấu trang ${currentPage + 1}" else "Đã bỏ đánh dấu trang ${currentPage + 1}")
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.GridView, null, tint = g.accentCyan) },
+                            text = { Text("Quản lý trang (Xoay / Đổi thứ tự / Xóa)") },
+                            onClick = { showMoreMenu = false; if (pageCount > 0) showOrganizer = true }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.DarkMode, null, tint = g.accentIndigo) },
+                            text = { Text(if (invertNightMode) "Tắt chế độ đọc ban đêm" else "Bật chế độ đọc ban đêm") },
+                            onClick = { showMoreMenu = false; invertNightMode = !invertNightMode }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Image, null, tint = g.accentViolet) },
+                            text = { Text("Xuất trang ${currentPage + 1} thành ảnh PNG") },
+                            onClick = { showMoreMenu = false; exportCurrentPagePng() }
+                        )
                     }
                 }
             }
@@ -427,15 +451,16 @@ fun PdfStudioScreen(
                             }
                         }
 
-                        // Text notes badges
+                        // Text notes badges (pixel-accurate placement matching saved PDF)
                         pageAnn.notes.forEach { note ->
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(
-                                        start = (note.xRatio * 240).dp,
-                                        top = (note.yRatio * 340).dp
-                                    )
+                                    .offset {
+                                        IntOffset(
+                                            x = (note.xRatio * canvasSize.width).toInt(),
+                                            y = (note.yRatio * canvasSize.height).toInt()
+                                        )
+                                    }
                             ) {
                                 Text(
                                     text = note.text,

@@ -250,13 +250,14 @@ fun DocxEditorScreen(
         commitBlocks(blocks.mapIndexed { i, b -> if (i == selectedIdx) transform(b) else b })
     }
 
-    fun saveToFile(targetFile: File) {
+    fun saveToFile(targetFile: File, syncOriginal: Boolean = false) {
         scope.launch {
             DocxEngine.save(targetFile, DocxDocumentModel(targetFile.nameWithoutExtension, blocks))
-                .onSuccess {
-                    workingFile = it
+                .onSuccess { saved ->
+                    workingFile = saved
                     hasUnsaved = false
-                    onMessage("Đã lưu ${it.name}")
+                    val msg = if (syncOriginal) repo.syncSavedFileBack(fileItem, saved) else "Đã lưu ${saved.name}"
+                    onMessage(msg)
                 }
                 .onFailure { onMessage("Lỗi lưu tệp: ${it.message}") }
         }
@@ -265,7 +266,7 @@ fun DocxEditorScreen(
     fun saveFile() {
         val target = workingFile ?: File(repo.getWorkspaceDir(), fileItem.name.substringBeforeLast('.') + ".docx")
         val saveTarget = if (target.extension.equals("docx", true)) target else File(repo.getWorkspaceDir(), "${target.nameWithoutExtension}.docx")
-        saveToFile(saveTarget)
+        saveToFile(saveTarget, syncOriginal = true)
     }
 
     fun exportPdf() {
@@ -423,13 +424,19 @@ fun DocxEditorScreen(
                             .background(paperBg)
                             .border(1.dp, if (isDarkPaper) g.glassBorderTop else Color(0xFFE2E8F0), RoundedCornerShape(16.dp)),
                         contentPadding = PaddingValues(
-                            horizontal = if (isEditMode) 16.dp else 22.dp,
-                            vertical = 22.dp
+                            horizontal = if (isEditMode) 14.dp else 18.dp,
+                            vertical = 16.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         itemsIndexed(blocks, key = { _, b -> b.id }) { idx, block ->
                             val isSelected = isEditMode && idx == selectedIdx
+                            val topExtraPad = when {
+                                idx == 0 -> 0.dp
+                                block.type == DocBlockType.HEADING1 -> 10.dp
+                                block.type == DocBlockType.HEADING2 || block.type == DocBlockType.TABLE -> 6.dp
+                                else -> 0.dp
+                            }
                             val numberedOrdinal = if (block.type == DocBlockType.NUMBERED) {
                                 var c = 1
                                 var k = idx - 1
@@ -449,12 +456,13 @@ fun DocxEditorScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(top = topExtraPad)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (isSelected && highlightBg == Color.Transparent) g.accentCyan.copy(alpha = 0.08f) else highlightBg)
                                     .clickable {
                                         selectedIdx = idx
                                     }
-                                    .padding(horizontal = if (isEditMode) 6.dp else 2.dp, vertical = 4.dp),
+                                    .padding(horizontal = if (isEditMode) 6.dp else 2.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
                                 // Clean left-edge active indicator in Edit Mode (no boxy border clutter)
@@ -600,16 +608,18 @@ fun DocxEditorScreen(
                                         }
 
                                         else -> {
-                                            val textColor = if (block.colorHex == "FFFFFF" || block.colorHex.length != 6) {
-                                                defaultInk
-                                            } else {
-                                                runCatching { Color(android.graphics.Color.parseColor("#${block.colorHex}")) }.getOrDefault(defaultInk)
+                                            val upperHex = block.colorHex.uppercase()
+                                            val textColor = when {
+                                                upperHex == "FFFFFF" || upperHex == "000000" || upperHex.length != 6 -> defaultInk
+                                                isDarkPaper && upperHex in setOf("111827", "0F172A", "1E293B", "222222", "333333") -> defaultInk
+                                                !isDarkPaper && upperHex in setOf("F8FAFC", "F1F5F9", "E2E8F0") -> defaultInk
+                                                else -> runCatching { Color(android.graphics.Color.parseColor("#$upperHex")) }.getOrDefault(defaultInk)
                                             }
                                             val baseSp = when {
                                                 block.fontSizeSp in 10..32 -> block.fontSizeSp.toFloat()
-                                                block.type == DocBlockType.HEADING1 -> 23f
-                                                block.type == DocBlockType.HEADING2 -> 18f
-                                                else -> 15.5f
+                                                block.type == DocBlockType.HEADING1 -> 22f
+                                                block.type == DocBlockType.HEADING2 -> 17.5f
+                                                else -> 15f
                                             }
                                             val resolvedSize = (baseSp * zoomScale).sp
                                             val textAlign = when (block.alignment) {
@@ -630,7 +640,7 @@ fun DocxEditorScreen(
                                                 fontStyle = if (block.italic || block.type == DocBlockType.QUOTE) FontStyle.Italic else FontStyle.Normal,
                                                 textDecoration = decoration,
                                                 textAlign = textAlign,
-                                                lineHeight = resolvedSize * 1.52f
+                                                lineHeight = resolvedSize * 1.38f
                                             )
 
                                             Row(verticalAlignment = Alignment.Top) {
@@ -638,7 +648,7 @@ fun DocxEditorScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .width(4.dp)
-                                                            .height(26.dp)
+                                                            .height(22.dp)
                                                             .clip(CircleShape)
                                                             .background(g.accentCyan)
                                                     )
@@ -650,17 +660,25 @@ fun DocxEditorScreen(
                                                 }
 
                                                 if (isEditMode) {
-                                                    BasicTextField(
-                                                        value = block.text,
-                                                        onValueChange = { txt ->
-                                                            selectedIdx = idx
-                                                            blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(text = txt) else b }
-                                                            hasUnsaved = true
-                                                        },
-                                                        textStyle = composedStyle,
-                                                        cursorBrush = SolidColor(g.accentCyan),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    )
+                                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                                        if (block.text.isEmpty()) {
+                                                            Text(
+                                                                text = "Nhập nội dung đoạn này...",
+                                                                style = composedStyle.copy(color = g.textMuted.copy(alpha = 0.55f))
+                                                            )
+                                                        }
+                                                        BasicTextField(
+                                                            value = block.text,
+                                                            onValueChange = { txt ->
+                                                                selectedIdx = idx
+                                                                blocks = blocks.mapIndexed { bi, b -> if (bi == idx) b.copy(text = txt) else b }
+                                                                hasUnsaved = true
+                                                            },
+                                                            textStyle = composedStyle,
+                                                            cursorBrush = SolidColor(g.accentCyan),
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
+                                                    }
                                                 } else {
                                                     Text(
                                                         text = block.text,

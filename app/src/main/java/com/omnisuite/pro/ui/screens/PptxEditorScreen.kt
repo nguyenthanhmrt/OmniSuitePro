@@ -168,13 +168,14 @@ fun PptxEditorScreen(
         commitSlides(slides.mapIndexed { idx, s -> if (idx == currentIdx) transform(s) else s }, recordUndo = recordUndo)
     }
 
-    fun saveToFile(target: File) {
+    fun saveToFile(target: File, syncOriginal: Boolean = false) {
         scope.launch {
             PptxEngine.save(target, PresentationModel(target.nameWithoutExtension, slides))
-                .onSuccess {
-                    workingFile = it
+                .onSuccess { saved ->
+                    workingFile = saved
                     hasUnsaved = false
-                    onMessage("Đã lưu ${it.name}")
+                    val msg = if (syncOriginal) repo.syncSavedFileBack(fileItem, saved) else "Đã lưu ${saved.name}"
+                    onMessage(msg)
                 }
                 .onFailure { onMessage("Lỗi lưu PPTX: ${it.message}") }
         }
@@ -183,7 +184,7 @@ fun PptxEditorScreen(
     fun savePptx() {
         val base = workingFile ?: File(repo.getWorkspaceDir(), "${fileItem.name.substringBeforeLast('.')}.pptx")
         val target = if (base.extension.equals("pptx", true)) base else File(repo.getWorkspaceDir(), "${base.nameWithoutExtension}.pptx")
-        saveToFile(target)
+        saveToFile(target, syncOriginal = true)
     }
 
     fun exportPdf() {

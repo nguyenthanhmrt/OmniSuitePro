@@ -2,9 +2,11 @@ package com.omnisuite.pro.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -287,13 +289,17 @@ fun XlsxEditorScreen(
         selectedCell = 0 to 0
     }
 
-    fun saveToFile(target: File) {
+    // Track last edited cell so typing records a clean Undo snapshot once per cell edit session
+    var lastUndoCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    fun saveToFile(target: File, syncOriginal: Boolean = false) {
         val wb = workbook ?: return
         scope.launch {
-            XlsxEngine.save(target, wb).onSuccess {
-                workingFile = it
+            XlsxEngine.save(target, wb).onSuccess { saved ->
+                workingFile = saved
                 hasUnsaved = false
-                onMessage("Đã lưu ${it.name}")
+                val msg = if (syncOriginal) repo.syncSavedFileBack(fileItem, saved) else "Đã lưu ${saved.name}"
+                onMessage(msg)
             }.onFailure { onMessage("Lỗi lưu bảng tính: ${it.message}") }
         }
     }
@@ -302,7 +308,7 @@ fun XlsxEditorScreen(
         val wb = workbook ?: return
         val base = workingFile ?: File(repo.getWorkspaceDir(), "${wb.title}.xlsx")
         val target = if (base.extension.lowercase() in setOf("xlsx", "csv")) base else File(repo.getWorkspaceDir(), "${wb.title}.xlsx")
-        saveToFile(target)
+        saveToFile(target, syncOriginal = true)
     }
 
     fun exportPdf() {
@@ -473,14 +479,29 @@ fun XlsxEditorScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             if (isEditMode) {
-                                BasicTextField(
-                                    value = rawValue,
-                                    onValueChange = { updateCell(selectedCell.first, selectedCell.second, it) },
-                                    textStyle = TextStyle(color = g.textPrimary, fontSize = 14.sp),
-                                    cursorBrush = SolidColor(g.accentCyan),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    if (rawValue.isEmpty()) {
+                                        Text(
+                                            text = "Nhập giá trị hoặc công thức (=SUM...)...",
+                                            color = g.textMuted.copy(alpha = 0.65f),
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = rawValue,
+                                        onValueChange = { newVal ->
+                                            val record = lastUndoCell != selectedCell
+                                            if (record) lastUndoCell = selectedCell
+                                            updateCell(selectedCell.first, selectedCell.second, newVal, recordUndo = record)
+                                        },
+                                        textStyle = TextStyle(color = g.textPrimary, fontSize = 14.sp),
+                                        cursorBrush = SolidColor(g.accentCyan),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 if (rawValue.isNotEmpty()) {
                                     IconButton(
                                         onClick = { updateCell(selectedCell.first, selectedCell.second, "", recordUndo = true) },
@@ -564,7 +585,14 @@ fun XlsxEditorScreen(
                                 rowNumWidth = rowNumWidth,
                                 rowHeight = rowHeight,
                                 colWidth = ::colWidth,
-                                onSelect = { selectedCell = it }
+                                onSelect = {
+                                    if (selectedCell != it) lastUndoCell = null
+                                    selectedCell = it
+                                },
+                                onDoubleTapCell = {
+                                    selectedCell = it
+                                    isEditMode = true
+                                }
                             )
                         }
                         HorizontalDivider(thickness = 1.5.dp, color = g.accentEmerald.copy(alpha = 0.45f))
@@ -589,7 +617,14 @@ fun XlsxEditorScreen(
                                     rowNumWidth = rowNumWidth,
                                     rowHeight = rowHeight,
                                     colWidth = ::colWidth,
-                                    onSelect = { selectedCell = it }
+                                    onSelect = {
+                                        if (selectedCell != it) lastUndoCell = null
+                                        selectedCell = it
+                                    },
+                                    onDoubleTapCell = {
+                                        selectedCell = it
+                                        isEditMode = true
+                                    }
                                 )
                             }
                         }
@@ -986,6 +1021,7 @@ fun XlsxEditorScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpreadsheetRowContent(
     sheet: SheetModel,
@@ -996,7 +1032,8 @@ private fun SpreadsheetRowContent(
     rowNumWidth: androidx.compose.ui.unit.Dp,
     rowHeight: androidx.compose.ui.unit.Dp,
     colWidth: (Int) -> androidx.compose.ui.unit.Dp,
-    onSelect: (Pair<Int, Int>) -> Unit
+    onSelect: (Pair<Int, Int>) -> Unit,
+    onDoubleTapCell: (Pair<Int, Int>) -> Unit
 ) {
     val g = LocalLiquidGlass.current
     val isSelectedRow = selectedCell.first == row
@@ -1045,7 +1082,10 @@ private fun SpreadsheetRowContent(
                     width = if (isSel) 1.8.dp else 0.5.dp,
                     color = if (isSel) g.accentCyan else g.textMuted.copy(alpha = 0.22f)
                 )
-                .clickable { onSelect(row to c) }
+                .combinedClickable(
+                    onClick = { onSelect(row to c) },
+                    onDoubleClick = { onDoubleTapCell(row to c) }
+                )
                 .padding(horizontal = 6.dp),
             contentAlignment = cellAlign
         ) {

@@ -530,6 +530,34 @@ class FileRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    /**
+     * Đồng bộ tệp đã lưu ngược lại content:// URI gốc (nếu được cấp quyền ghi),
+     * hoặc sao lưu an toàn vào Documents/OmniSuitePro nếu đang sửa trên bản tạm cache.
+     */
+    suspend fun syncSavedFileBack(item: OmniFileItem, localSavedFile: File): String = withContext(Dispatchers.IO) {
+        val uriStr = item.uriString
+        if (!uriStr.isNullOrBlank() && uriStr.startsWith("content://")) {
+            val wroteBack = runCatching {
+                val uri = Uri.parse(uriStr)
+                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    localSavedFile.inputStream().use { inp -> inp.copyTo(out) }
+                } != null
+            }.getOrDefault(false)
+            if (wroteBack) return@withContext "Đã lưu trực tiếp vào ${item.name}"
+        }
+
+        // If the working file is inside cacheDir, copy to permanent Documents/OmniSuitePro
+        val cacheRoot = context.cacheDir.canonicalPath
+        if (localSavedFile.canonicalPath.startsWith(cacheRoot)) {
+            val permTarget = File(getWorkspaceDir(), item.name)
+            runCatching {
+                localSavedFile.copyTo(permTarget, overwrite = true)
+                return@withContext "Đã lưu bản chỉnh sửa tại Documents/OmniSuitePro/${permTarget.name}"
+            }
+        }
+        "Đã lưu ${localSavedFile.name}"
+    }
+
     fun getStorageStats(allFiles: List<OmniFileItem>): StorageStats {
         return runCatching {
             val stat = StatFs(Environment.getDataDirectory().path)

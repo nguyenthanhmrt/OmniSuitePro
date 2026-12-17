@@ -6,6 +6,8 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
@@ -496,7 +498,7 @@ object XlsxEngine {
             ZipInputStream(FileInputStream(file)).use { zis ->
                 var e = zis.nextEntry
                 while (e != null) {
-                    if (e.name.endsWith(".xml") || e.name.endsWith(".rels")) {
+                    if (e.name.endsWith(".xml") || e.name.endsWith(".rels") || e.name.endsWith(".json")) {
                         entries[e.name] = zis.readBytes().toString(Charsets.UTF_8)
                     }
                     zis.closeEntry()
@@ -506,6 +508,7 @@ object XlsxEngine {
 
             val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) } ?: emptyList()
             val sheetNames = entries["xl/workbook.xml"]?.let { parseSheetNames(it) } ?: emptyList()
+            val savedMeta = entries["xl/omnisuite_meta.json"]?.let { parseOmniMeta(it) }
             val sheetFiles = entries.keys
                 .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
                 .sortedBy { Regex("sheet([0-9]+)\\.xml").find(it)?.groupValues?.get(1)?.toIntOrNull() ?: 999 }
@@ -515,11 +518,14 @@ object XlsxEngine {
                 val cells = parseWorksheetXml(xml, sharedStrings)
                 val maxR = (cells.keys.maxOfOrNull { it.first } ?: 0) + 12
                 val maxC = (cells.keys.maxOfOrNull { it.second } ?: 0) + 4
+                val metaPair = savedMeta?.getOrNull(index)
                 SheetModel(
                     name = sheetNames.getOrNull(index) ?: "Sheet ${index + 1}",
                     rowCount = maxOf(25, maxR),
                     colCount = maxOf(10, maxC),
-                    cells = cells
+                    cells = cells,
+                    styles = metaPair?.first ?: emptyMap(),
+                    colWidthsDp = metaPair?.second ?: emptyMap()
                 )
             }.ifEmpty {
                 listOf(SheetModel("Sheet 1", 25, 10, emptyMap()))
@@ -562,24 +568,90 @@ object XlsxEngine {
         val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setInput(StringReader(xml))
         var inSi = false
+        var inT = false
+        var inRPh = false
         val sb = StringBuilder()
         var ev = parser.eventType
         while (ev != XmlPullParser.END_DOCUMENT) {
             val tag = parser.name?.substringAfter(':') ?: ""
             when (ev) {
-                XmlPullParser.START_TAG -> if (tag == "si") {
-                    inSi = true
-                    sb.clear()
+                XmlPullParser.START_TAG -> when (tag) {
+                    "si" -> {
+                        inSi = true
+                        sb.clear()
+                    }
+                    "rPh" -> inRPh = true
+                    "t" -> if (inSi && !inRPh) inT = true
                 }
-                XmlPullParser.TEXT -> if (inSi) sb.append(parser.text ?: "")
-                XmlPullParser.END_TAG -> if (tag == "si") {
-                    list.add(sb.toString())
-                    inSi = false
+                XmlPullParser.TEXT -> if (inSi && inT && !inRPh) sb.append(parser.text ?: "")
+                XmlPullParser.END_TAG -> when (tag) {
+                    "t" -> inT = false
+                    "rPh" -> inRPh = false
+                    "si" -> {
+                        list.add(sb.toString().trim())
+                        inSi = false
+                    }
                 }
             }
             ev = parser.next()
         }
         return list
+    }
+
+    private fun buildOmniMeta(sheets: List<SheetModel>): String {
+        val root = JSONArray()
+        sheets.forEach { sheet ->
+            val obj = JSONObject()
+            val stylesArr = JSONArray()
+            sheet.styles.forEach { (pos, st) ->
+                stylesArr.put(
+                    JSONObject().apply {
+                        put("r", pos.first)
+                        put("c", pos.second)
+                        put("b", st.bold)
+                        put("i", st.italic)
+                        put("tc", st.textColorHex)
+                        put("bg", st.bgColorHex)
+                        put("al", st.alignment.name)
+                        put("nf", st.numberFormat.name)
+                    }
+                )
+            }
+            obj.put("styles", stylesArr)
+            val widthsObj = JSONObject()
+            sheet.colWidthsDp.forEach { (c, w) -> widthsObj.put(c.toString(), w) }
+            obj.put("widths", widthsObj)
+            root.put(obj)
+        }
+        return root.toString()
+    }
+
+    private fun parseOmniMeta(jsonStr: String): List<Pair<Map<Pair<Int, Int>, CellStyle>, Map<Int, Int>>>? {
+        return runCatching {
+            val arr = JSONArray(jsonStr)
+            List(arr.length()) { idx ->
+                val obj = arr.getJSONObject(idx)
+                val stylesMap = mutableMapOf<Pair<Int, Int>, CellStyle>()
+                val sArr = obj.optJSONArray("styles") ?: JSONArray()
+                for (k in 0 until sArr.length()) {
+                    val o = sArr.getJSONObject(k)
+                    stylesMap[o.getInt("r") to o.getInt("c")] = CellStyle(
+                        bold = o.optBoolean("b", false),
+                        italic = o.optBoolean("i", false),
+                        textColorHex = o.optString("tc", ""),
+                        bgColorHex = o.optString("bg", ""),
+                        alignment = runCatching { CellAlign.valueOf(o.optString("al")) }.getOrDefault(CellAlign.LEFT),
+                        numberFormat = runCatching { CellNumberFormat.valueOf(o.optString("nf")) }.getOrDefault(CellNumberFormat.AUTO)
+                    )
+                }
+                val widthsMap = mutableMapOf<Int, Int>()
+                val wObj = obj.optJSONObject("widths")
+                wObj?.keys()?.forEach { key ->
+                    key.toIntOrNull()?.let { c -> widthsMap[c] = wObj.optInt(key, 102) }
+                }
+                stylesMap to widthsMap
+            }
+        }.getOrNull()
     }
 
     private fun parseSheetNames(xml: String): List<String> {
@@ -678,6 +750,7 @@ object XlsxEngine {
                 writeEntry(zos, "_rels/.rels", ROOT_RELS)
                 writeEntry(zos, "xl/workbook.xml", buildWorkbookXml(model.sheets))
                 writeEntry(zos, "xl/_rels/workbook.xml.rels", buildWorkbookRels(model.sheets.size))
+                writeEntry(zos, "xl/omnisuite_meta.json", buildOmniMeta(model.sheets))
                 model.sheets.forEachIndexed { idx, sheet ->
                     writeEntry(zos, "xl/worksheets/sheet${idx + 1}.xml", buildSheetXml(sheet))
                 }

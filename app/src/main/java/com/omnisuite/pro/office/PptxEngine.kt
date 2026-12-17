@@ -11,6 +11,8 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
@@ -65,7 +67,7 @@ object PptxEngine {
             ZipInputStream(FileInputStream(file)).use { zis ->
                 var e = zis.nextEntry
                 while (e != null) {
-                    if (e.name.endsWith(".xml")) {
+                    if (e.name.endsWith(".xml") || e.name.endsWith(".json")) {
                         entries[e.name] = zis.readBytes().toString(Charsets.UTF_8)
                     }
                     zis.closeEntry()
@@ -76,15 +78,23 @@ object PptxEngine {
             val slidePaths = entries.keys
                 .filter { it.startsWith("ppt/slides/slide") && it.endsWith(".xml") }
                 .sortedBy { Regex("slide([0-9]+)\\.xml").find(it)?.groupValues?.get(1)?.toIntOrNull() ?: 999 }
+            val metaList = entries["ppt/omnisuite_slides_meta.json"]?.let { parseSlidesMeta(it) }
 
             val slides = slidePaths.mapIndexed { idx, path ->
                 val texts = extractParagraphTexts(entries[path] ?: "")
                 val slideNo = idx + 1
                 val notesXml = entries["ppt/notesSlides/notesSlide$slideNo.xml"]
-                val notes = notesXml?.let { extractParagraphTexts(it).joinToString("\n") } ?: ""
+                val xmlNotes = notesXml?.let { extractParagraphTexts(it).joinToString("\n") } ?: ""
                 val title = texts.firstOrNull().orEmpty().ifBlank { "Trang trình chiếu $slideNo" }
                 val body = if (texts.size > 1) texts.drop(1) else emptyList()
-                SlideItem(title = title, bodyLines = body, notes = notes)
+                val meta = metaList?.getOrNull(idx)
+                SlideItem(
+                    title = title,
+                    bodyLines = body,
+                    notes = meta?.first?.ifBlank { xmlNotes } ?: xmlNotes,
+                    theme = meta?.second ?: SlideTheme.MIDNIGHT_GLASS,
+                    layout = meta?.third ?: SlideLayoutType.TITLE_BODY
+                )
             }.ifEmpty {
                 listOf(SlideItem(title = file.nameWithoutExtension, bodyLines = listOf("Chạm để chỉnh sửa nội dung slide")))
             }
@@ -99,6 +109,7 @@ object PptxEngine {
         parser.setInput(StringReader(xml))
         var inP = false
         var inT = false
+        var inFld = false
         val pBuf = StringBuilder()
         var ev = parser.eventType
         while (ev != XmlPullParser.END_DOCUMENT) {
@@ -109,13 +120,16 @@ object PptxEngine {
                         inP = true
                         pBuf.clear()
                     }
-                    "t" -> if (inP) inT = true
+                    "fld" -> inFld = true
+                    "t" -> if (inP && !inFld) inT = true
+                    "br" -> if (inP) pBuf.append("\n")
                 }
-                XmlPullParser.TEXT -> if (inP && inT) pBuf.append(parser.text ?: "")
+                XmlPullParser.TEXT -> if (inP && inT && !inFld) pBuf.append(parser.text ?: "")
                 XmlPullParser.END_TAG -> when (tag) {
                     "t" -> inT = false
+                    "fld" -> inFld = false
                     "p" -> {
-                        val txt = pBuf.toString().trim()
+                        val txt = pBuf.toString().replace(Regex("\\s{2,}"), " ").trim()
                         if (txt.isNotEmpty()) list.add(txt)
                         inP = false
                     }
@@ -124,6 +138,33 @@ object PptxEngine {
             ev = parser.next()
         }
         return list
+    }
+
+    private fun buildSlidesMeta(slides: List<SlideItem>): String {
+        val arr = JSONArray()
+        slides.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("notes", s.notes)
+                    put("theme", s.theme.name)
+                    put("layout", s.layout.name)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseSlidesMeta(jsonStr: String): List<Triple<String, SlideTheme, SlideLayoutType>>? {
+        return runCatching {
+            val arr = JSONArray(jsonStr)
+            List(arr.length()) { idx ->
+                val o = arr.getJSONObject(idx)
+                val notes = o.optString("notes", "")
+                val theme = runCatching { SlideTheme.valueOf(o.optString("theme")) }.getOrDefault(SlideTheme.MIDNIGHT_GLASS)
+                val layout = runCatching { SlideLayoutType.valueOf(o.optString("layout")) }.getOrDefault(SlideLayoutType.TITLE_BODY)
+                Triple(notes, theme, layout)
+            }
+        }.getOrNull()
     }
 
     suspend fun save(file: File, model: PresentationModel): Result<File> = withContext(Dispatchers.IO) {
@@ -135,6 +176,7 @@ object PptxEngine {
                 writeEntry(zos, "_rels/.rels", ROOT_RELS)
                 writeEntry(zos, "ppt/presentation.xml", buildPresentationXml(count))
                 writeEntry(zos, "ppt/_rels/presentation.xml.rels", buildPresentationRels(count))
+                writeEntry(zos, "ppt/omnisuite_slides_meta.json", buildSlidesMeta(model.slides))
                 model.slides.forEachIndexed { idx, slide ->
                     writeEntry(zos, "ppt/slides/slide${idx + 1}.xml", buildSlideXml(slide))
                 }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.omnisuite.pro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "2.4.0"
+        versionCode = 7
+        versionName = "2.5.0"
     }
 
     signingConfigs {

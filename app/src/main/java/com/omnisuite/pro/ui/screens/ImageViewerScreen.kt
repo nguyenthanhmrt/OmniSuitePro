@@ -170,13 +170,46 @@ fun ImageViewerScreen(
                     if (rotationDeg != 0f) postRotate(rotationDeg)
                     if (flippedX) postScale(-1f, 1f)
                 }
-                val transformed = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+                val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+                val finalBmp = if (activeFilter == ImageFilterPreset.ORIGINAL) {
+                    rotated
+                } else {
+                    val filtered = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(filtered)
+                    val cm = when (activeFilter) {
+                        ImageFilterPreset.BW -> android.graphics.ColorMatrix().apply { setSaturation(0f) }
+                        ImageFilterPreset.VINTAGE -> android.graphics.ColorMatrix(
+                            floatArrayOf(
+                                0.9f, 0.2f, 0.1f, 0f, 10f,
+                                0.1f, 0.85f, 0.1f, 0f, 5f,
+                                0.1f, 0.1f, 0.65f, 0f, 0f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                        ImageFilterPreset.VIVID -> android.graphics.ColorMatrix().apply { setSaturation(1.55f) }
+                        ImageFilterPreset.COOL -> android.graphics.ColorMatrix(
+                            floatArrayOf(
+                                0.9f, 0f, 0f, 0f, 0f,
+                                0f, 1.0f, 0f, 0f, 5f,
+                                0f, 0f, 1.2f, 0f, 18f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                        ImageFilterPreset.ORIGINAL -> android.graphics.ColorMatrix()
+                    }
+                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        setColorFilter(android.graphics.ColorMatrixColorFilter(cm))
+                    }
+                    canvas.drawBitmap(rotated, 0f, 0f, paint)
+                    if (rotated !== src) rotated.recycle()
+                    filtered
+                }
                 val out = File(repo.getWorkspaceDir(), "${item.name.substringBeforeLast('.')}_edited.jpg")
-                FileOutputStream(out).use { transformed.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-                if (transformed !== src) transformed.recycle()
+                FileOutputStream(out).use { finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                if (finalBmp !== src) finalBmp.recycle()
                 out
             }.onSuccess { out ->
-                withContext(Dispatchers.Main) { onMessage("Đã lưu bản sao ảnh: ${out.name}") }
+                withContext(Dispatchers.Main) { onMessage("Đã lưu bản sao ảnh (kèm bộ lọc): ${out.name}") }
             }.onFailure { err ->
                 withContext(Dispatchers.Main) { onMessage("Lỗi lưu ảnh: ${err.message}") }
             }

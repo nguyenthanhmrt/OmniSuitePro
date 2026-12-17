@@ -111,170 +111,263 @@ object DocxEngine {
         parser.setInput(StringReader(xml))
 
         var inBody = false
+        var skipDepth = 0 // Bỏ qua Fallback / del / instrText / drawing metadata để tránh rác & khoảng trắng thừa
         var inTable = false
         val currentTableRows = mutableListOf<List<String>>()
         var currentRow = mutableListOf<String>()
         var inCell = false
         val cellText = StringBuilder()
+        var cellHasContent = false
 
         var inParagraph = false
+        var inPPr = false
+        var inRun = false
+        var inRunPr = false
+        var inTextTag = false
+
         val pText = StringBuilder()
         var pType = DocBlockType.PARAGRAPH
-        var pBold = false
-        var pItalic = false
-        var pUnderline = false
-        var pStrike = false
-        var pColor = "FFFFFF"
-        var pHighlight = ""
-        var pFontSize = 0
         var pAlign = DocAlignment.LEFT
+        var pHighlight = ""
+
+        // Theo dõi định dạng theo từng run để 1 từ in đậm/màu không làm hỏng cả đoạn văn
+        var runBold = false
+        var runItalic = false
+        var runUnderline = false
+        var runStrike = false
+        var runColor = "FFFFFF"
+        var runFontSize = 0
+
+        var totalChars = 0
+        var boldChars = 0
+        var italicChars = 0
+        var underlineChars = 0
+        var strikeChars = 0
+        val colorCharCounts = mutableMapOf<String, Int>()
+        val fontSizeCounts = mutableMapOf<Int, Int>()
+
+        var consecutiveEmptyParas = 0
 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             val tag = parser.name?.substringAfter(':') ?: ""
             when (event) {
                 XmlPullParser.START_TAG -> {
-                    when (tag) {
-                        "body" -> inBody = true
-                        "tbl" -> if (inBody) {
-                            inTable = true
-                            currentTableRows.clear()
-                        }
-                        "tr" -> if (inTable) {
-                            currentRow = mutableListOf()
-                        }
-                        "tc" -> if (inTable) {
-                            inCell = true
-                            cellText.clear()
-                        }
-                        "p" -> if (inBody && !inTable) {
-                            inParagraph = true
-                            pText.clear()
-                            pType = DocBlockType.PARAGRAPH
-                            pBold = false
-                            pItalic = false
-                            pUnderline = false
-                            pStrike = false
-                            pColor = "FFFFFF"
-                            pHighlight = ""
-                            pFontSize = 0
-                            pAlign = DocAlignment.LEFT
-                        }
-                        "pStyle" -> if (inParagraph) {
-                            val v = parser.getAttributeValue(null, "w:val")
-                                ?: parser.getAttributeValue(null, "val") ?: ""
-                            when {
-                                v.contains("Heading1", true) || v.equals("Title", true) -> pType = DocBlockType.HEADING1
-                                v.contains("Heading2", true) || v.contains("Heading3", true) || v.equals("Subtitle", true) -> pType = DocBlockType.HEADING2
-                                v.contains("Quote", true) -> pType = DocBlockType.QUOTE
-                                v.contains("List", true) -> pType = DocBlockType.BULLET
+                    if (skipDepth > 0) {
+                        skipDepth++
+                    } else if (tag in setOf("Fallback", "del", "delText", "instrText", "fldData", "drawing", "pict", "txbxContent")) {
+                        skipDepth = 1
+                    } else {
+                        when (tag) {
+                            "body" -> inBody = true
+                            "tbl" -> if (inBody) {
+                                inTable = true
+                                currentTableRows.clear()
+                                consecutiveEmptyParas = 0
+                            }
+                            "tr" -> if (inTable) {
+                                currentRow = mutableListOf()
+                            }
+                            "tc" -> if (inTable) {
+                                inCell = true
+                                cellText.clear()
+                                cellHasContent = false
+                            }
+                            "p" -> if (inBody && inTable && inCell) {
+                                if (cellHasContent && cellText.isNotEmpty() && !cellText.endsWith("\n")) {
+                                    cellText.append("\n")
+                                }
+                            } else if (inBody && !inTable) {
+                                inParagraph = true
+                                inPPr = false
+                                inRun = false
+                                inRunPr = false
+                                inTextTag = false
+                                pText.clear()
+                                pType = DocBlockType.PARAGRAPH
+                                pAlign = DocAlignment.LEFT
+                                pHighlight = ""
+                                totalChars = 0
+                                boldChars = 0
+                                italicChars = 0
+                                underlineChars = 0
+                                strikeChars = 0
+                                colorCharCounts.clear()
+                                fontSizeCounts.clear()
+                            }
+                            "pPr" -> if (inParagraph) inPPr = true
+                            "r" -> if (inParagraph && !inPPr) {
+                                inRun = true
+                                inRunPr = false
+                                runBold = false
+                                runItalic = false
+                                runUnderline = false
+                                runStrike = false
+                                runColor = "FFFFFF"
+                                runFontSize = 0
+                            }
+                            "rPr" -> if (inRun && !inPPr) inRunPr = true
+                            "t" -> if (inParagraph || inCell) inTextTag = true
+                            "pStyle" -> if (inParagraph && inPPr) {
+                                val v = parser.getAttributeValue(null, "w:val")
+                                    ?: parser.getAttributeValue(null, "val") ?: ""
+                                when {
+                                    v.contains("Heading1", true) || v.equals("Title", true) -> pType = DocBlockType.HEADING1
+                                    v.contains("Heading2", true) || v.contains("Heading3", true) || v.equals("Subtitle", true) -> pType = DocBlockType.HEADING2
+                                    v.contains("Quote", true) -> pType = DocBlockType.QUOTE
+                                    v.contains("List", true) -> pType = DocBlockType.BULLET
+                                }
+                            }
+                            "numPr" -> if (inParagraph && inPPr && pType == DocBlockType.PARAGRAPH) {
+                                pType = DocBlockType.BULLET
+                            }
+                            "jc" -> if (inParagraph && inPPr) {
+                                val v = parser.getAttributeValue(null, "w:val")
+                                    ?: parser.getAttributeValue(null, "val") ?: ""
+                                pAlign = when (v.lowercase()) {
+                                    "center" -> DocAlignment.CENTER
+                                    "right" -> DocAlignment.RIGHT
+                                    else -> DocAlignment.LEFT
+                                }
+                            }
+                            "shd" -> if (inParagraph && inPPr) {
+                                val fill = parser.getAttributeValue(null, "w:fill") ?: parser.getAttributeValue(null, "fill")
+                                if (!fill.isNullOrBlank() && !fill.equals("auto", true) && !fill.equals("FFFFFF", true) && fill.length == 6) {
+                                    pHighlight = fill.uppercase()
+                                }
+                            }
+                            "b" -> if (inRunPr) {
+                                val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
+                                if (v != "0" && v != "false") runBold = true
+                            }
+                            "i" -> if (inRunPr) {
+                                val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
+                                if (v != "0" && v != "false") runItalic = true
+                            }
+                            "u" -> if (inRunPr) {
+                                val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
+                                if (v != "none" && v != "0") runUnderline = true
+                            }
+                            "strike" -> if (inRunPr) {
+                                val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
+                                if (v != "0" && v != "false") runStrike = true
+                            }
+                            "sz" -> if (inRunPr) {
+                                val v = (parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val"))?.toIntOrNull()
+                                if (v != null && v in 18..64) runFontSize = v / 2
+                            }
+                            "color" -> if (inRunPr) {
+                                val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
+                                if (!v.isNullOrBlank() && !v.equals("auto", true) && v.length == 6) {
+                                    runColor = v.uppercase()
+                                }
+                            }
+                            "br", "cr" -> {
+                                if (inParagraph) pText.append("\n")
+                                else if (inCell) cellText.append("\n")
+                            }
+                            "tab" -> {
+                                if (inParagraph) pText.append("    ")
+                                else if (inCell) cellText.append(" ")
                             }
                         }
-                        "numPr" -> if (inParagraph && pType == DocBlockType.PARAGRAPH) {
-                            pType = DocBlockType.BULLET
-                        }
-                        "jc" -> if (inParagraph) {
-                            val v = parser.getAttributeValue(null, "w:val")
-                                ?: parser.getAttributeValue(null, "val") ?: ""
-                            pAlign = when (v.lowercase()) {
-                                "center" -> DocAlignment.CENTER
-                                "right" -> DocAlignment.RIGHT
-                                else -> DocAlignment.LEFT
-                            }
-                        }
-                        "b" -> if (inParagraph) {
-                            val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
-                            if (v != "0" && v != "false") pBold = true
-                        }
-                        "i" -> if (inParagraph) {
-                            val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
-                            if (v != "0" && v != "false") pItalic = true
-                        }
-                        "u" -> if (inParagraph) {
-                            val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
-                            if (v != "none") pUnderline = true
-                        }
-                        "strike" -> if (inParagraph) {
-                            val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
-                            if (v != "0" && v != "false") pStrike = true
-                        }
-                        "sz" -> if (inParagraph) {
-                            val v = (parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val"))?.toIntOrNull()
-                            if (v != null && v in 16..64) pFontSize = v / 2
-                        }
-                        "shd" -> if (inParagraph) {
-                            val fill = parser.getAttributeValue(null, "w:fill") ?: parser.getAttributeValue(null, "fill")
-                            if (!fill.isNullOrBlank() && fill != "auto" && fill.length == 6) pHighlight = fill.uppercase()
-                        }
-                        "color" -> if (inParagraph) {
-                            val v = parser.getAttributeValue(null, "w:val") ?: parser.getAttributeValue(null, "val")
-                            if (!v.isNullOrBlank() && v != "auto" && v.length == 6) pColor = v.uppercase()
-                        }
-                        "br" -> {
-                            if (inParagraph) pText.append("\n")
-                            else if (inCell) cellText.append(" ")
-                        }
-                        "tab" -> if (inParagraph) pText.append("    ")
                     }
                 }
                 XmlPullParser.TEXT -> {
-                    val txt = parser.text ?: ""
-                    if (inCell) {
-                        cellText.append(txt)
-                    } else if (inParagraph) {
-                        pText.append(txt)
+                    // CHỈ nhận chữ nằm thực sự bên trong thẻ <w:t> (chặn hoàn toàn khoảng trắng thụt lề XML!)
+                    if (skipDepth == 0 && inTextTag) {
+                        val txt = parser.text ?: ""
+                        if (inCell) {
+                            cellText.append(txt)
+                            if (txt.isNotBlank()) cellHasContent = true
+                        } else if (inParagraph) {
+                            pText.append(txt)
+                            val nonWsLen = txt.count { !it.isWhitespace() }
+                            if (nonWsLen > 0) {
+                                totalChars += nonWsLen
+                                if (runBold) boldChars += nonWsLen
+                                if (runItalic) italicChars += nonWsLen
+                                if (runUnderline) underlineChars += nonWsLen
+                                if (runStrike) strikeChars += nonWsLen
+                                if (runColor != "FFFFFF" && runColor != "000000") {
+                                    colorCharCounts[runColor] = (colorCharCounts[runColor] ?: 0) + nonWsLen
+                                }
+                                if (runFontSize > 0) {
+                                    fontSizeCounts[runFontSize] = (fontSizeCounts[runFontSize] ?: 0) + nonWsLen
+                                }
+                            }
+                        }
                     }
                 }
                 XmlPullParser.END_TAG -> {
-                    when (tag) {
-                        "body" -> inBody = false
-                        "tc" -> if (inTable && inCell) {
-                            currentRow.add(cellText.toString().trim())
-                            inCell = false
-                        }
-                        "tr" -> if (inTable) {
-                            if (currentRow.isNotEmpty()) currentTableRows.add(currentRow.toList())
-                        }
-                        "tbl" -> if (inTable) {
-                            if (currentTableRows.isNotEmpty()) {
-                                blocks.add(
-                                    DocBlock(
-                                        type = DocBlockType.TABLE,
-                                        tableRows = currentTableRows.toList()
-                                    )
-                                )
+                    if (skipDepth > 0) {
+                        skipDepth--
+                    } else {
+                        when (tag) {
+                            "body" -> inBody = false
+                            "t" -> inTextTag = false
+                            "rPr" -> inRunPr = false
+                            "r" -> inRun = false
+                            "pPr" -> inPPr = false
+                            "tc" -> if (inTable && inCell) {
+                                currentRow.add(normalizeCellText(cellText.toString()))
+                                inCell = false
                             }
-                            inTable = false
-                        }
-                        "p" -> if (inParagraph) {
-                            val finalTxt = pText.toString()
-                            if (finalTxt == "---") {
-                                blocks.add(DocBlock(type = DocBlockType.DIVIDER))
-                            } else if (finalTxt.isNotEmpty() || blocks.isEmpty()) {
-                                val resolvedType = if (pType == DocBlockType.PARAGRAPH && Regex("^\\d+\\.\\s+").containsMatchIn(finalTxt)) {
-                                    DocBlockType.NUMBERED
-                                } else pType
-                                val cleanedTxt = when (resolvedType) {
-                                    DocBlockType.NUMBERED -> finalTxt.replaceFirst(Regex("^\\d+\\.\\s+"), "")
-                                    DocBlockType.BULLET -> finalTxt.removePrefix("• ").removePrefix("•")
-                                    else -> finalTxt
+                            "tr" -> if (inTable) {
+                                if (currentRow.isNotEmpty()) currentTableRows.add(currentRow.toList())
+                            }
+                            "tbl" -> if (inTable) {
+                                if (currentTableRows.isNotEmpty()) {
+                                    blocks.add(
+                                        DocBlock(
+                                            type = DocBlockType.TABLE,
+                                            tableRows = currentTableRows.toList()
+                                        )
+                                    )
                                 }
-                                blocks.add(
-                                    DocBlock(
-                                        type = resolvedType,
-                                        text = cleanedTxt,
-                                        bold = pBold,
-                                        italic = pItalic,
-                                        underline = pUnderline,
-                                        strikethrough = pStrike,
-                                        colorHex = pColor,
-                                        highlightHex = pHighlight,
-                                        fontSizeSp = pFontSize,
-                                        alignment = pAlign
-                                    )
-                                )
+                                inTable = false
                             }
-                            inParagraph = false
+                            "p" -> if (inParagraph && !inTable) {
+                                val normalized = normalizeParagraphText(pText.toString())
+                                if (normalized == "---") {
+                                    blocks.add(DocBlock(type = DocBlockType.DIVIDER))
+                                    consecutiveEmptyParas = 0
+                                } else if (normalized.isBlank()) {
+                                    // Bỏ qua các đoạn trống liên tiếp gây khoảng trống lớn trong văn bản Word
+                                    consecutiveEmptyParas++
+                                } else {
+                                    consecutiveEmptyParas = 0
+                                    val resolvedType = if (pType == DocBlockType.PARAGRAPH && Regex("^\\d+\\.\\s+").containsMatchIn(normalized)) {
+                                        DocBlockType.NUMBERED
+                                    } else pType
+                                    val cleanedTxt = when (resolvedType) {
+                                        DocBlockType.NUMBERED -> normalized.replaceFirst(Regex("^\\d+\\.\\s+"), "")
+                                        DocBlockType.BULLET -> normalized.removePrefix("• ").removePrefix("•").trimStart()
+                                        else -> normalized
+                                    }
+                                    val threshold = (totalChars * 0.55f).coerceAtLeast(1f)
+                                    val dominantColor = colorCharCounts.maxByOrNull { it.value }
+                                        ?.takeIf { it.value >= threshold }?.key ?: "FFFFFF"
+                                    val dominantSize = fontSizeCounts.maxByOrNull { it.value }
+                                        ?.takeIf { it.value >= threshold && it.key !in 11..12 }?.key ?: 0
+
+                                    blocks.add(
+                                        DocBlock(
+                                            type = resolvedType,
+                                            text = cleanedTxt,
+                                            bold = boldChars >= threshold,
+                                            italic = italicChars >= threshold,
+                                            underline = underlineChars >= threshold,
+                                            strikethrough = strikeChars >= threshold,
+                                            colorHex = dominantColor,
+                                            highlightHex = pHighlight,
+                                            fontSizeSp = dominantSize,
+                                            alignment = pAlign
+                                        )
+                                    )
+                                }
+                                inParagraph = false
+                            }
                         }
                     }
                 }
@@ -282,6 +375,21 @@ object DocxEngine {
             event = parser.next()
         }
         return blocks
+    }
+
+    private fun normalizeParagraphText(raw: String): String {
+        return raw
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    private fun normalizeCellText(raw: String): String {
+        return raw
+            .replace("\r\n", "\n")
+            .replace(Regex("\n{2,}"), "\n")
+            .trim()
     }
 
     suspend fun save(file: File, model: DocxDocumentModel): Result<File> = withContext(Dispatchers.IO) {
