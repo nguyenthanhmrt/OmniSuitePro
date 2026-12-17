@@ -1,0 +1,5 @@
+-keep class com.omnisuite.pro.model.** { *; }
+-keep class com.omnisuite.pro.media.AudioPlaybackService { *; }
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+-dontwarn org.xmlpull.v1.**
