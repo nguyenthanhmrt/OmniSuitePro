@@ -35,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
@@ -58,6 +59,7 @@ import com.omnisuite.pro.model.AppThemeMode
 import com.omnisuite.pro.model.FileCategory
 import com.omnisuite.pro.model.MainTab
 import com.omnisuite.pro.model.OmniFileItem
+import com.omnisuite.pro.model.formatFileSize
 import com.omnisuite.pro.ui.OmniViewModel
 import com.omnisuite.pro.ui.screens.DocumentScannerScreen
 import com.omnisuite.pro.ui.screens.DocxEditorScreen
@@ -269,6 +271,7 @@ private fun OmniSuiteRoot(
                                 onFileClick = { viewModel.openFile(it) },
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                                 onFileMoreClick = { selectedFileForMenu = it },
+                                onOpenUpdateDialog = { viewModel.openUpdateDialog() },
                                 contentBottomPadding = bottomPad
                             )
 
@@ -324,6 +327,8 @@ private fun OmniSuiteRoot(
                                 onSelectTheme = { viewModel.setThemeMode(it) },
                                 onToggleHighRefresh = { viewModel.setHighRefreshRate(it) },
                                 onRequestFullStorage = requestFullStorage,
+                                onCheckForUpdate = { viewModel.checkForUpdates(manual = true) },
+                                onToggleAutoUpdate = { viewModel.setAutoUpdateCheck(it) },
                                 bottomPadding = bottomPad
                             )
 
@@ -562,6 +567,52 @@ private fun OmniSuiteRoot(
             },
             dismissButton = {
                 TextButton(onClick = { fileToLockVault = null }) { Text("Hủy") }
+            }
+        )
+    }
+
+    // Global Auto-Update Dialog (GitHub Releases)
+    val updState = state.updateState
+    val updInfo = updState.availableUpdate
+    if (updState.showDialog && updInfo != null) {
+        AlertDialog(
+            onDismissRequest = { if (!updState.isDownloading) viewModel.dismissUpdateDialog() },
+            title = { Text("Cập nhật mới: ${updInfo.title}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Phiên bản hiện tại: v${updState.currentVersion}  →  Mới: v${updInfo.latestVersion}",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    if (updInfo.apkSizeBytes > 0L) {
+                        Text("Dung lượng APK: ${formatFileSize(updInfo.apkSizeBytes)}", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Text(updInfo.releaseNotes, style = MaterialTheme.typography.bodyMedium)
+                    if (updState.isDownloading) {
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { updState.downloadProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            "Đang tải xuống: ${(updState.downloadProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !updState.isDownloading,
+                    onClick = { viewModel.downloadAndInstallUpdate() }
+                ) {
+                    Text(if (updState.isDownloading) "Đang tải..." else "Tải & Cài đặt ngay")
+                }
+            },
+            dismissButton = {
+                if (!updState.isDownloading) {
+                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) { Text("Để sau") }
+                }
             }
         )
     }

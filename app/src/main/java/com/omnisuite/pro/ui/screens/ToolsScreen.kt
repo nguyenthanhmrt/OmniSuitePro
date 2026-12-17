@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.Transform
@@ -106,6 +107,8 @@ fun ToolsScreen(
     onSelectTheme: (AppThemeMode) -> Unit,
     onToggleHighRefresh: (Boolean) -> Unit,
     onRequestFullStorage: () -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onToggleAutoUpdate: (Boolean) -> Unit,
     bottomPadding: PaddingValues = PaddingValues(bottom = 110.dp)
 ) {
     val g = LocalLiquidGlass.current
@@ -384,6 +387,41 @@ fun ToolsScreen(
                     subtitle = "Cho phép quét tự động mọi file DOCX/XLSX/PPTX/PDF/ZIP",
                     onClick = onRequestFullStorage
                 )
+            }
+        }
+
+        // Auto-Update Section (GitHub Releases)
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text("Cập Nhật Tự Động (GitHub Releases)", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+        }
+        item {
+            val upd = state.updateState
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                accentGlow = if (upd.availableUpdate != null) g.accentEmerald else g.accentCyan
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = g.accentCyan, modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("OmniSuite Pro v${upd.currentVersion}", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                            Text(upd.lastStatusText, style = MaterialTheme.typography.labelMedium, color = g.textMuted)
+                        }
+                        Button(
+                            enabled = !upd.isChecking && !upd.isDownloading,
+                            onClick = onCheckForUpdate
+                        ) {
+                            Text(if (upd.isChecking) "Đang kiểm..." else "Kiểm tra")
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Tự động kiểm tra bản mới khi mở app", style = MaterialTheme.typography.bodyMedium, color = g.textSecondary, modifier = Modifier.weight(1f))
+                        Switch(checked = upd.autoCheckEnabled, onCheckedChange = onToggleAutoUpdate)
+                    }
+                }
             }
         }
     }

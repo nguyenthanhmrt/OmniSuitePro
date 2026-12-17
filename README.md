@@ -1,11 +1,15 @@
-# OmniSuite Pro v2.1.0
+# OmniSuite Pro v2.2.0
 
-Ứng dụng Android tổng hợp **Bộ Office Pro • PDF Studio • Quét Tài Liệu Camera • Ảnh • Video PiP • Nhạc Karaoke & EQ • AI & TTS • Truyền Tệp Wi-Fi LAN • ZIP • Kho Bảo Mật AES-256** với giao diện **Kính Lỏng (Liquid Glass / Glassmorphism)** hỗ trợ **AMOLED Tối / Kính Sáng / 120Hz**.
+Ứng dụng Android tổng hợp **Bộ Office Pro • PDF Studio • Quét Tài Liệu Camera • Ảnh • Video PiP • Nhạc Karaoke & EQ • AI & TTS • Truyền Tệp Wi-Fi LAN • Tự Động Cập Nhật GitHub • ZIP • Kho Bảo Mật AES-256** với giao diện **Kính Lỏng (Liquid Glass / Glassmorphism)** hỗ trợ **AMOLED Tối / Kính Sáng / 120Hz**.
 
 ![Giao diện Trang chủ, Office & Kho Bảo Mật](mockups/omnisuite_home_office_ui.jpg)
 ![Giao diện PDF Studio, Video Pro & Music Studio](mockups/omnisuite_pdf_media_ui.jpg)
 
-## Tính năng nổi bật (v2.1.0)
+## Tính năng nổi bật (v2.2.0)
+
+### 0. Tự Động Cập Nhật (GitHub Releases)
+- Tự động kiểm tra bản phát hành mới nhất từ GitHub Releases khi mở ứng dụng (có nút kiểm tra thủ công & công tắc bật/tắt ở tab Công cụ).
+- Tải trực tiếp file APK ngay trong ứng dụng với thanh tiến trình `%` và mở trình cài đặt nhanh qua `FileProvider`.
 
 ### 1. Bộ Office Pro (Đọc • Chỉnh sửa • Tạo mới • Xuất PDF)
 - **Word Studio Pro (`.docx`, `.doc`, `.rtf`)**:

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +70,7 @@ fun HomeScreen(
     onFileClick: (OmniFileItem) -> Unit,
     onToggleFavorite: (OmniFileItem) -> Unit,
     onFileMoreClick: (OmniFileItem) -> Unit,
+    onOpenUpdateDialog: () -> Unit = {},
     contentBottomPadding: PaddingValues = PaddingValues(bottom = 110.dp)
 ) {
     val g = LocalLiquidGlass.current
@@ -157,6 +159,39 @@ fun HomeScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+
+        // Update Available Banner (GitHub Releases Auto-Updater)
+        state.updateState.availableUpdate?.let { upd ->
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    strong = true,
+                    accentGlow = g.accentEmerald,
+                    onClick = onOpenUpdateDialog
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = g.accentEmerald, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Có bản cập nhật mới v${upd.latestVersion}!",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = g.textPrimary
+                            )
+                            Text(
+                                text = "Chạm để xem chi tiết & tải cài đặt trực tiếp từ GitHub",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = g.accentEmerald
+                            )
+                        }
+                    }
                 }
             }
         }

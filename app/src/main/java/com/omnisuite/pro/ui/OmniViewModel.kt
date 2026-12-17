@@ -7,10 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.omnisuite.pro.OmniSuiteApp
 import com.omnisuite.pro.ai.AiAssistantEngine
 import com.omnisuite.pro.ai.AiConfig
+import com.omnisuite.pro.data.AppUpdater
 import com.omnisuite.pro.data.DuplicateGroup
 import com.omnisuite.pro.data.FileRepository
 import com.omnisuite.pro.data.StorageProManager
 import com.omnisuite.pro.data.TrashEntry
+import com.omnisuite.pro.data.UpdateUiState
 import com.omnisuite.pro.data.VaultManager
 import com.omnisuite.pro.data.WifiLanServer
 import com.omnisuite.pro.data.ZipEngine
@@ -66,7 +68,8 @@ data class OmniUiState(
     val duplicateGroups: List<DuplicateGroup> = emptyList(),
     val largeFiles: List<OmniFileItem> = emptyList(),
     val isScanningDuplicates: Boolean = false,
-    val aiConfig: AiConfig = AiConfig()
+    val aiConfig: AiConfig = AiConfig(),
+    val updateState: UpdateUiState = UpdateUiState()
 )
 
 class OmniViewModel(application: Application) : AndroidViewModel(application) {
@@ -85,13 +88,17 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             hasVaultPin = vault.hasPinConfigured(),
             hasFullStoragePermission = repo.hasFullStorageAccess(),
             trashEntries = storagePro.listTrash(),
-            aiConfig = aiEngine.loadConfig()
+            aiConfig = aiEngine.loadConfig(),
+            updateState = UpdateUiState(autoCheckEnabled = AppUpdater.isAutoCheckEnabled(application))
         )
     )
     val uiState: StateFlow<OmniUiState> = _uiState.asStateFlow()
 
     init {
         refreshFiles()
+        if (AppUpdater.isAutoCheckEnabled(application)) {
+            checkForUpdates(manual = false)
+        }
     }
 
     fun refreshFiles() {
@@ -460,6 +467,117 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             val inbox = File(repo.getWorkspaceDir(), "WiFi_Inbox")
             WifiLanServer.start(_uiState.value.allFiles, inbox) {
                 refreshFiles()
+            }
+        }
+    }
+
+    fun setAutoUpdateCheck(enabled: Boolean) {
+        AppUpdater.setAutoCheckEnabled(getApplication(), enabled)
+        _uiState.update { it.copy(updateState = it.updateState.copy(autoCheckEnabled = enabled)) }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isChecking = true,
+                        lastStatusText = "Đang kiểm tra bản mới trên GitHub..."
+                    )
+                )
+            }
+            AppUpdater.checkForUpdate()
+                .onSuccess { info ->
+                    if (info != null) {
+                        _uiState.update {
+                            it.copy(
+                                updateState = it.updateState.copy(
+                                    isChecking = false,
+                                    availableUpdate = info,
+                                    showDialog = true,
+                                    lastStatusText = "Có bản mới v${info.latestVersion}!"
+                                )
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                updateState = it.updateState.copy(
+                                    isChecking = false,
+                                    availableUpdate = null,
+                                    lastStatusText = "Bạn đang dùng phiên bản mới nhất (v${it.updateState.currentVersion})"
+                                )
+                            )
+                        }
+                        if (manual) showMessage("OmniSuite Pro đang ở phiên bản mới nhất!")
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                isChecking = false,
+                                lastStatusText = "Chưa kiểm tra được: ${err.message ?: "Mất mạng"}"
+                            )
+                        )
+                    }
+                    if (manual) showMessage("Không kiểm tra được cập nhật: ${err.message}")
+                }
+        }
+    }
+
+    fun openUpdateDialog() {
+        _uiState.update { it.copy(updateState = it.updateState.copy(showDialog = true)) }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(updateState = it.updateState.copy(showDialog = false)) }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = _uiState.value.updateState.availableUpdate ?: return
+        if (_uiState.value.updateState.isDownloading) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isDownloading = true,
+                        downloadProgress = 0f,
+                        lastStatusText = "Đang tải ${info.apkFileName}..."
+                    )
+                )
+            }
+            AppUpdater.downloadApk(getApplication(), info) { pct ->
+                _uiState.update { st ->
+                    st.copy(updateState = st.updateState.copy(downloadProgress = pct))
+                }
+            }.onSuccess { apkFile ->
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            lastStatusText = "Đã tải xong ${apkFile.name}"
+                        )
+                    )
+                }
+                AppUpdater.installApk(getApplication(), apkFile)
+                    .onSuccess { launched ->
+                        if (!launched) {
+                            showMessage("Hãy bật \"Cho phép từ nguồn này\" rồi bấm Cài đặt lại")
+                        }
+                    }
+                    .onFailure { showMessage("Không mở được trình cài đặt: ${it.message}") }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            lastStatusText = "Tải thất bại: ${err.message}"
+                        )
+                    )
+                }
+                showMessage("Lỗi tải bản cập nhật: ${err.message}")
             }
         }
     }
