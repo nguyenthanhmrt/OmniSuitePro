@@ -1,6 +1,9 @@
 package com.omnisuite.pro.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.BitmapFactory
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -56,9 +59,11 @@ import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.FormatStrikethrough
 import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -105,6 +110,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -117,8 +128,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnisuite.pro.ai.AiAssistantEngine
 import com.omnisuite.pro.ai.OmniTtsController
+import com.omnisuite.pro.data.BackupAndHistoryManager
+import com.omnisuite.pro.data.DocVersionSnapshot
 import com.omnisuite.pro.data.FileRepository
 import com.omnisuite.pro.model.OmniFileItem
+import com.omnisuite.pro.model.formatFileSize
+import com.omnisuite.pro.model.formatShortDate
 import com.omnisuite.pro.office.DocAlignment
 import com.omnisuite.pro.office.DocBlock
 import com.omnisuite.pro.office.DocBlockType
@@ -140,6 +155,7 @@ fun DocxEditorScreen(
     fileItem: OmniFileItem,
     repo: FileRepository,
     aiEngine: AiAssistantEngine,
+    backupManager: BackupAndHistoryManager? = null,
     onClose: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -174,6 +190,46 @@ fun DocxEditorScreen(
     var showOutlineDialog by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var saveAsName by remember { mutableStateOf(fileItem.name.substringBeforeLast('.') + "_copy") }
+    var showVersionHistory by remember { mutableStateOf(false) }
+    var versionSnapshots by remember { mutableStateOf<List<DocVersionSnapshot>>(emptyList()) }
+
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrBlank()) {
+                isEditMode = true
+                if (selectedIdx in blocks.indices && blocks[selectedIdx].type != DocBlockType.IMAGE && blocks[selectedIdx].type != DocBlockType.TABLE) {
+                    val cur = blocks[selectedIdx]
+                    val merged = if (cur.text.isBlank()) spoken else "${cur.text} $spoken"
+                    val next = blocks.mapIndexed { i, b -> if (i == selectedIdx) b.copy(text = merged) else b }
+                    undoStack.add(blocks)
+                    if (undoStack.size > 30) undoStack.removeAt(0)
+                    redoStack.clear()
+                    blocks = next
+                    hasUnsaved = true
+                } else {
+                    val next = blocks + DocBlock(text = spoken)
+                    undoStack.add(blocks)
+                    if (undoStack.size > 30) undoStack.removeAt(0)
+                    redoStack.clear()
+                    blocks = next
+                    selectedIdx = next.lastIndex
+                    hasUnsaved = true
+                }
+                onMessage("Đã nhập giọng nói vào tài liệu")
+            }
+        }
+    }
+
+    fun launchVietnameseVoice() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Đọc nội dung tiếng Việt để chèn vào Word...")
+        }
+        runCatching { voiceLauncher.launch(intent) }
+            .onFailure { onMessage("Thiết bị chưa cài dịch vụ nhận diện giọng nói Google") }
+    }
 
     fun commitBlocks(next: List<DocBlock>, recordUndo: Boolean = true) {
         if (recordUndo && blocks != next) {
@@ -252,6 +308,9 @@ fun DocxEditorScreen(
 
     fun saveToFile(targetFile: File, syncOriginal: Boolean = false) {
         scope.launch {
+            if (targetFile.exists()) {
+                backupManager?.recordSnapshot(fileItem.id, targetFile)
+            }
             DocxEngine.save(targetFile, DocxDocumentModel(targetFile.nameWithoutExtension, blocks))
                 .onSuccess { saved ->
                     workingFile = saved
@@ -289,6 +348,17 @@ fun DocxEditorScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && ev.isCtrlPressed) {
+                        when (ev.key) {
+                            Key.S -> { saveFile(); true }
+                            Key.Z -> { performUndo(); true }
+                            Key.Y -> { performRedo(); true }
+                            Key.F -> { showFindReplace = true; true }
+                            else -> false
+                        }
+                    } else false
+                }
         ) {
             // 1 Single Unified Top Bar (Clean Office Mobile style)
             Row(
@@ -316,6 +386,9 @@ fun DocxEditorScreen(
                 }
 
                 if (isEditMode) {
+                    IconButton(onClick = { launchVietnameseVoice() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Mic, contentDescription = "Đọc giọng nói", tint = g.accentViolet, modifier = Modifier.size(19.dp))
+                    }
                     IconButton(enabled = undoStack.isNotEmpty(), onClick = { performUndo() }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Rounded.Undo, contentDescription = "Hoàn tác", tint = if (undoStack.isNotEmpty()) g.textPrimary else g.textMuted.copy(alpha = 0.35f), modifier = Modifier.size(19.dp))
                     }
@@ -386,6 +459,24 @@ fun DocxEditorScreen(
                             text = { Text(if (isDarkPaper) "Chuyển giấy Trắng chuẩn A4" else "Chuyển giấy Tối đọc đêm") },
                             onClick = { showMoreMenu = false; isDarkPaper = !isDarkPaper }
                         )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Mic, null, tint = g.accentViolet) },
+                            text = { Text("Nhập văn bản bằng Giọng nói (VI)") },
+                            onClick = { showMoreMenu = false; launchVietnameseVoice() }
+                        )
+                        if (backupManager != null) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.History, null, tint = g.accentCyan) },
+                                text = { Text("Lịch sử phiên bản (Auto-Backup)") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    scope.launch {
+                                        versionSnapshots = backupManager.listSnapshots(fileItem.id)
+                                        showVersionHistory = true
+                                    }
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.SaveAs, null, tint = g.accentIndigo) },
                             text = { Text("Lưu bản sao (.docx)") },
@@ -1018,6 +1109,46 @@ fun DocxEditorScreen(
                 commitBlocks(blocks + DocBlock(type = DocBlockType.PARAGRAPH, text = aiText))
                 onMessage("Đã chèn nội dung từ Trợ lý AI")
             }
+        )
+    }
+
+    if (showVersionHistory) {
+        AlertDialog(
+            onDismissRequest = { showVersionHistory = false },
+            title = { Text("Lịch sử phiên bản tự động (${versionSnapshots.size})") },
+            text = {
+                if (versionSnapshots.isEmpty()) {
+                    Text("Chưa có bản sao lưu tự động nào. Mỗi lần nhấn Lưu, OmniSuite Pro sẽ giữ lại tối đa 10 phiên bản gần nhất.")
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(versionSnapshots) { idx, snap ->
+                            GlassCard(
+                                cornerRadius = 12.dp,
+                                onClick = {
+                                    scope.launch {
+                                        DocxEngine.load(snap.file).onSuccess { restored ->
+                                            commitBlocks(restored.blocks)
+                                            onMessage("Đã khôi phục phiên bản #${idx + 1} (${formatShortDate(snap.savedAtMs)})")
+                                            showVersionHistory = false
+                                        }.onFailure { err ->
+                                            onMessage("Lỗi khôi phục: ${err.message}")
+                                        }
+                                    }
+                                }
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Phiên bản #${versionSnapshots.size - idx}", fontWeight = FontWeight.Bold, color = g.textPrimary)
+                                        Text("${formatShortDate(snap.savedAtMs)} • ${formatFileSize(snap.sizeBytes)}", fontSize = 12.sp, color = g.textMuted)
+                                    }
+                                    Text("Khôi phục", color = g.accentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showVersionHistory = false }) { Text("Đóng") } }
         )
     }
 }

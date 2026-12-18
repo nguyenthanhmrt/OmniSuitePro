@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -84,6 +86,14 @@ private enum class ImageFilterPreset(val labelVi: String) {
     COOL("Mát lạnh")
 }
 
+private enum class ImageCropPreset(val labelVi: String, val ratio: Float?) {
+    NONE("Gốc", null),
+    SQUARE_1_1("Cắt 1:1", 1f),
+    RATIO_4_3("Cắt 4:3", 4f / 3f),
+    RATIO_16_9("Cắt 16:9", 16f / 9f),
+    A4_PORTRAIT("Cắt A4", 0.707f)
+}
+
 @Composable
 fun ImageViewerScreen(
     initialItem: OmniFileItem,
@@ -109,6 +119,7 @@ fun ImageViewerScreen(
     var rotationDeg by remember(item.id) { mutableFloatStateOf(0f) }
     var flippedX by remember(item.id) { mutableStateOf(false) }
     var activeFilter by remember(item.id) { mutableStateOf(ImageFilterPreset.ORIGINAL) }
+    var activeCrop by remember(item.id) { mutableStateOf(ImageCropPreset.NONE) }
     var showInfo by remember { mutableStateOf(false) }
 
     LaunchedEffect(item.id) {
@@ -171,10 +182,26 @@ fun ImageViewerScreen(
                     if (flippedX) postScale(-1f, 1f)
                 }
                 val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
-                val finalBmp = if (activeFilter == ImageFilterPreset.ORIGINAL) {
-                    rotated
+                val cropped = if (activeCrop.ratio != null) {
+                    val targetRatio = activeCrop.ratio!!
+                    val curRatio = rotated.width.toFloat() / rotated.height.coerceAtLeast(1)
+                    val (cw, ch) = if (curRatio > targetRatio) {
+                        (rotated.height * targetRatio).toInt().coerceAtLeast(1) to rotated.height
+                    } else {
+                        rotated.width to (rotated.width / targetRatio).toInt().coerceAtLeast(1)
+                    }
+                    val cx = ((rotated.width - cw) / 2).coerceAtLeast(0)
+                    val cy = ((rotated.height - ch) / 2).coerceAtLeast(0)
+                    Bitmap.createBitmap(rotated, cx, cy, cw.coerceAtMost(rotated.width - cx), ch.coerceAtMost(rotated.height - cy)).also {
+                        if (rotated !== src && it !== rotated) rotated.recycle()
+                    }
                 } else {
-                    val filtered = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
+                    rotated
+                }
+                val finalBmp = if (activeFilter == ImageFilterPreset.ORIGINAL) {
+                    cropped
+                } else {
+                    val filtered = Bitmap.createBitmap(cropped.width, cropped.height, Bitmap.Config.ARGB_8888)
                     val canvas = android.graphics.Canvas(filtered)
                     val cm = when (activeFilter) {
                         ImageFilterPreset.BW -> android.graphics.ColorMatrix().apply { setSaturation(0f) }
@@ -200,8 +227,8 @@ fun ImageViewerScreen(
                     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                         setColorFilter(android.graphics.ColorMatrixColorFilter(cm))
                     }
-                    canvas.drawBitmap(rotated, 0f, 0f, paint)
-                    if (rotated !== src) rotated.recycle()
+                    canvas.drawBitmap(cropped, 0f, 0f, paint)
+                    if (cropped !== src) cropped.recycle()
                     filtered
                 }
                 val out = File(repo.getWorkspaceDir(), "${item.name.substringBeforeLast('.')}_edited.jpg")
@@ -248,13 +275,22 @@ fun ImageViewerScreen(
             if (isLoading) {
                 CircularProgressIndicator(color = g.accentCyan)
             } else if (bitmap != null) {
+                val cropRatio = activeCrop.ratio
+                val imgModifier = if (cropRatio != null) {
+                    Modifier
+                        .fillMaxWidth(0.9f)
+                        .aspectRatio(cropRatio)
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(2.dp, g.accentCyan, RoundedCornerShape(8.dp))
+                } else {
+                    Modifier.fillMaxSize()
+                }
                 Image(
                     bitmap = bitmap!!.asImageBitmap(),
                     contentDescription = item.name,
-                    contentScale = ContentScale.Fit,
+                    contentScale = if (cropRatio != null) ContentScale.Crop else ContentScale.Fit,
                     colorFilter = colorFilter,
-                    modifier = Modifier
-                        .fillMaxSize()
+                    modifier = imgModifier
                         .graphicsLayer(
                             scaleX = if (flippedX) -scale else scale,
                             scaleY = scale,
@@ -305,6 +341,24 @@ fun ImageViewerScreen(
             strong = true
         ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ImageCropPreset.entries.forEach { cp ->
+                        val active = cp == activeCrop
+                        Text(
+                            text = cp.labelVi,
+                            fontSize = 11.5.sp,
+                            color = if (active) g.accentAmber else Color(0xFFCBD5E1),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) g.accentAmber.copy(alpha = 0.25f) else Color(0x28FFFFFF))
+                                .clickable { activeCrop = cp }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

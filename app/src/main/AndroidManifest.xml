@@ -94,7 +94,7 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
 
-            <!-- Open With: ZIP Archives -->
+            <!-- Open With: ZIP / TAR / GZ Archives & EPUB Ebooks -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -103,7 +103,15 @@
                 <data android:scheme="file" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-tar" />
+                <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
+                <data android:mimeType="application/epub+zip" />
             </intent-filter>
+
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Background Music Service (Media3 MediaSessionService) -->

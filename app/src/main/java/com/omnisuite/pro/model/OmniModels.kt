@@ -16,10 +16,11 @@ enum class FileCategory(
     PPT("Slide", "PPTX", 0xFFF97316, setOf("pptx", "ppt")),
     PDF("PDF", "PDF", 0xFFEF4444, setOf("pdf")),
     TEXT("Văn bản", "TXT", 0xFF8B5CF6, setOf("txt", "md", "markdown", "json", "xml", "html", "htm", "kt", "java", "py", "js", "css", "yaml", "yml", "log", "ini")),
+    EBOOK("Sách EPUB", "EPUB", 0xFF14B8A6, setOf("epub")),
     IMAGE("Ảnh", "IMG", 0xFFEC4899, setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")),
     VIDEO("Video", "VID", 0xFF06B6D4, setOf("mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v", "ts", "flv")),
     AUDIO("Nhạc", "MP3", 0xFFA855F7, setOf("mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "amr", "wma")),
-    ZIP("Nén ZIP", "ZIP", 0xFFEAB308, setOf("zip", "jar", "cbz")),
+    ZIP("Nén", "ZIP", 0xFFEAB308, setOf("zip", "jar", "cbz", "tar", "gz", "tgz")),
     OTHER("Khác", "FILE", 0xFF64748B, emptySet());
 
     companion object {
@@ -38,7 +39,8 @@ enum class FileCategory(
                 m.startsWith("image/") -> IMAGE
                 m.startsWith("video/") -> VIDEO
                 m.startsWith("audio/") -> AUDIO
-                m.contains("zip") -> ZIP
+                m.contains("epub") -> EBOOK
+                m.contains("zip") || m.contains("tar") || m.contains("gzip") -> ZIP
                 m.startsWith("text/") || m.contains("json") || m.contains("xml") -> TEXT
                 else -> OTHER
             }
@@ -127,6 +129,7 @@ sealed class ActiveViewer {
     data class Xlsx(val file: OmniFileItem) : ActiveViewer()
     data class Pptx(val file: OmniFileItem) : ActiveViewer()
     data class Text(val file: OmniFileItem) : ActiveViewer()
+    data class Epub(val file: OmniFileItem) : ActiveViewer()
     data class Pdf(val file: OmniFileItem) : ActiveViewer()
     data class Image(val file: OmniFileItem, val gallery: List<OmniFileItem>) : ActiveViewer()
     data class Video(val file: OmniFileItem) : ActiveViewer()
@@ -134,6 +137,27 @@ sealed class ActiveViewer {
     data class Zip(val file: OmniFileItem) : ActiveViewer()
     data object Scanner : ActiveViewer()
     data class MediaConverter(val initialTab: Int = 0, val preselectedFile: OmniFileItem? = null) : ActiveViewer()
+    data class QrStudio(val initialText: String = "") : ActiveViewer()
+}
+
+fun ActiveViewer.tabLabelOrNull(): String? = when (this) {
+    is ActiveViewer.Docx -> file.name
+    is ActiveViewer.Xlsx -> file.name
+    is ActiveViewer.Pptx -> file.name
+    is ActiveViewer.Text -> file.name
+    is ActiveViewer.Epub -> file.name
+    is ActiveViewer.Pdf -> file.name
+    else -> null
+}
+
+fun ActiveViewer.tabKeyOrNull(): String? = when (this) {
+    is ActiveViewer.Docx -> "docx_${file.id}"
+    is ActiveViewer.Xlsx -> "xlsx_${file.id}"
+    is ActiveViewer.Pptx -> "pptx_${file.id}"
+    is ActiveViewer.Text -> "text_${file.id}"
+    is ActiveViewer.Epub -> "epub_${file.id}"
+    is ActiveViewer.Pdf -> "pdf_${file.id}"
+    else -> null
 }
 
 fun formatFileSize(bytes: Long): String {

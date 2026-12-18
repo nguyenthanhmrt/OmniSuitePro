@@ -1,5 +1,10 @@
 package com.omnisuite.pro.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +32,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Preview
@@ -62,6 +68,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -115,6 +127,31 @@ fun TextDocEditorScreen(
     var showAiDialog by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var saveAsName by remember { mutableStateOf(fileItem.name.substringBeforeLast('.') + "_copy") }
+
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrBlank()) {
+                previewMarkdown = false
+                undoStack.add(text)
+                if (undoStack.size > 30) undoStack.removeAt(0)
+                redoStack.clear()
+                text = if (text.isBlank()) spoken else "$text\n$spoken"
+                hasUnsaved = true
+                onMessage("Đã nhập giọng nói vào văn bản")
+            }
+        }
+    }
+
+    fun launchVoice() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Đọc nội dung tiếng Việt...")
+        }
+        runCatching { voiceLauncher.launch(intent) }
+            .onFailure { onMessage("Thiết bị chưa cài dịch vụ giọng nói Google") }
+    }
 
     fun commitText(next: String, forceRecord: Boolean = false) {
         if (forceRecord || (undoStack.lastOrNull() != text && kotlin.math.abs(next.length - text.length) >= 4)) {
@@ -190,6 +227,35 @@ fun TextDocEditorScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && ev.isCtrlPressed) {
+                        when (ev.key) {
+                            Key.S -> {
+                                val target = workingFile ?: File(repo.getWorkspaceDir(), fileItem.name)
+                                saveToFile(target, syncOriginal = true)
+                                true
+                            }
+                            Key.Z -> {
+                                if (undoStack.isNotEmpty()) {
+                                    redoStack.add(text)
+                                    text = undoStack.removeAt(undoStack.lastIndex)
+                                    hasUnsaved = true
+                                }
+                                true
+                            }
+                            Key.Y -> {
+                                if (redoStack.isNotEmpty()) {
+                                    undoStack.add(text)
+                                    text = redoStack.removeAt(redoStack.lastIndex)
+                                    hasUnsaved = true
+                                }
+                                true
+                            }
+                            Key.F -> { showFindReplace = true; true }
+                            else -> false
+                        }
+                    } else false
+                }
         ) {
             // 1 Clean Unified Top Bar
             Row(
@@ -210,6 +276,9 @@ fun TextDocEditorScreen(
                     Text("$wordCount từ • $lineCount dòng", style = MaterialTheme.typography.labelMedium, color = g.textMuted)
                 }
                 if (!previewMarkdown) {
+                    IconButton(onClick = { launchVoice() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Mic, contentDescription = "Nhập giọng nói", tint = g.accentViolet, modifier = Modifier.size(19.dp))
+                    }
                     IconButton(enabled = undoStack.isNotEmpty(), onClick = {
                         redoStack.add(text)
                         text = undoStack.removeAt(undoStack.lastIndex)
@@ -261,6 +330,11 @@ fun TextDocEditorScreen(
                             leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = g.accentViolet) },
                             text = { Text("Trợ lý AI (Tóm tắt / Dịch / Sửa)") },
                             onClick = { showMoreMenu = false; showAiDialog = true }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Mic, null, tint = g.accentViolet) },
+                            text = { Text("Nhập bằng Giọng nói (VI)") },
+                            onClick = { showMoreMenu = false; launchVoice() }
                         )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.FindReplace, null, tint = g.accentAmber) },

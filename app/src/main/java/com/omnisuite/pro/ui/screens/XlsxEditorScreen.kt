@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PushPin
@@ -89,14 +90,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnisuite.pro.data.BackupAndHistoryManager
+import com.omnisuite.pro.data.DocVersionSnapshot
 import com.omnisuite.pro.data.FileRepository
 import com.omnisuite.pro.model.OmniFileItem
+import com.omnisuite.pro.model.formatFileSize
+import com.omnisuite.pro.model.formatShortDate
 import com.omnisuite.pro.office.CellAlign
 import com.omnisuite.pro.office.CellNumberFormat
 import com.omnisuite.pro.office.CellStyle
@@ -115,6 +126,7 @@ import java.util.Locale
 fun XlsxEditorScreen(
     fileItem: OmniFileItem,
     repo: FileRepository,
+    backupManager: BackupAndHistoryManager? = null,
     onClose: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -155,6 +167,8 @@ fun XlsxEditorScreen(
     var renameSheetInput by remember { mutableStateOf("") }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var saveAsName by remember { mutableStateOf(fileItem.name.substringBeforeLast('.') + "_copy") }
+    var showVersionHistory by remember { mutableStateOf(false) }
+    var versionSnapshots by remember { mutableStateOf<List<DocVersionSnapshot>>(emptyList()) }
 
     fun commitWorkbook(next: WorkbookModel, recordUndo: Boolean = true) {
         val cur = workbook
@@ -295,6 +309,9 @@ fun XlsxEditorScreen(
     fun saveToFile(target: File, syncOriginal: Boolean = false) {
         val wb = workbook ?: return
         scope.launch {
+            if (target.exists()) {
+                backupManager?.recordSnapshot(fileItem.id, target)
+            }
             XlsxEngine.save(target, wb).onSuccess { saved ->
                 workingFile = saved
                 hasUnsaved = false
@@ -328,6 +345,17 @@ fun XlsxEditorScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && ev.isCtrlPressed) {
+                        when (ev.key) {
+                            Key.S -> { saveWorkbook(); true }
+                            Key.Z -> { performUndo(); true }
+                            Key.Y -> { performRedo(); true }
+                            Key.F -> { showSearchDialog = true; true }
+                            else -> false
+                        }
+                    } else false
+                }
         ) {
             // 1 Clean Unified Top Bar
             Row(
@@ -425,6 +453,19 @@ fun XlsxEditorScreen(
                                 }
                             }
                         )
+                        if (backupManager != null) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.History, null, tint = g.accentCyan) },
+                                text = { Text("Lịch sử phiên bản (Auto-Backup)") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    scope.launch {
+                                        versionSnapshots = backupManager.listSnapshots(fileItem.id)
+                                        showVersionHistory = true
+                                    }
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.SaveAs, null, tint = g.accentIndigo) },
                             text = { Text("Lưu bản sao (.XLSX / .CSV)") },
@@ -1017,6 +1058,46 @@ fun XlsxEditorScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showChartDialog = false }) { Text("Đóng") } }
+        )
+    }
+
+    if (showVersionHistory) {
+        AlertDialog(
+            onDismissRequest = { showVersionHistory = false },
+            title = { Text("Lịch sử phiên bản bảng tính (${versionSnapshots.size})") },
+            text = {
+                if (versionSnapshots.isEmpty()) {
+                    Text("Chưa có bản sao lưu nào. Khi nhấn Lưu, ứng dụng sẽ tự động lưu trữ tối đa 10 phiên bản gần nhất.")
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(versionSnapshots) { snap ->
+                            GlassCard(
+                                cornerRadius = 12.dp,
+                                onClick = {
+                                    scope.launch {
+                                        XlsxEngine.load(snap.file).onSuccess { restored ->
+                                            commitWorkbook(restored)
+                                            onMessage("Đã khôi phục bản lưu ${formatShortDate(snap.savedAtMs)}")
+                                            showVersionHistory = false
+                                        }.onFailure { err ->
+                                            onMessage("Lỗi khôi phục: ${err.message}")
+                                        }
+                                    }
+                                }
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(formatShortDate(snap.savedAtMs), fontWeight = FontWeight.Bold, color = g.textPrimary)
+                                        Text(formatFileSize(snap.sizeBytes), fontSize = 12.sp, color = g.textMuted)
+                                    }
+                                    Text("Khôi phục", color = g.accentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showVersionHistory = false }) { Text("Đóng") } }
         )
     }
 }

@@ -89,6 +89,7 @@ fun FilesScreen(
         FileCategory.PPT,
         FileCategory.PDF,
         FileCategory.TEXT,
+        FileCategory.EBOOK,
         FileCategory.IMAGE,
         FileCategory.VIDEO,
         FileCategory.AUDIO,

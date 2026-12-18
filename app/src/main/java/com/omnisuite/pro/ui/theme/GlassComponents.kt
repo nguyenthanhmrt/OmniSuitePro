@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -16,10 +17,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Build
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -62,11 +68,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnisuite.pro.media.AudioPlayerState
+import com.omnisuite.pro.model.ActiveViewer
 import com.omnisuite.pro.model.FileCategory
 import com.omnisuite.pro.model.MainTab
 import com.omnisuite.pro.model.OmniFileItem
 import com.omnisuite.pro.model.formatDuration
 import com.omnisuite.pro.model.formatFileSize
+import com.omnisuite.pro.model.tabKeyOrNull
+import com.omnisuite.pro.model.tabLabelOrNull
 
 @Composable
 fun LiquidGlassBackdrop(
@@ -139,6 +148,7 @@ fun categoryIcon(cat: FileCategory): ImageVector = when (cat) {
     FileCategory.PPT -> Icons.Rounded.Slideshow
     FileCategory.PDF -> Icons.Rounded.PictureAsPdf
     FileCategory.TEXT -> Icons.Rounded.TextSnippet
+    FileCategory.EBOOK -> Icons.Rounded.MenuBook
     FileCategory.IMAGE -> Icons.Rounded.Image
     FileCategory.VIDEO -> Icons.Rounded.VideoFile
     FileCategory.AUDIO -> Icons.Rounded.AudioFile
@@ -379,6 +389,107 @@ fun MiniAudioPlayerBar(
             IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Rounded.Close, contentDescription = "Đóng", tint = g.textMuted, modifier = Modifier.size(18.dp))
             }
+        }
+    }
+}
+
+/**
+ * Thanh đa Tab tài liệu đang mở song song (Word / Excel / PPTX / PDF / Text / EPUB).
+ */
+@Composable
+fun OpenDocumentTabsBar(
+    tabs: List<ActiveViewer>,
+    activeKey: String?,
+    onSelectTab: (ActiveViewer) -> Unit,
+    onCloseTab: (ActiveViewer) -> Unit,
+    onAddTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (tabs.isEmpty()) return
+    val g = LocalLiquidGlass.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(g.bgBase.copy(alpha = 0.94f))
+            .statusBarsPadding()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEach { tab ->
+            val key = tab.tabKeyOrNull() ?: return@forEach
+            val label = tab.tabLabelOrNull() ?: "Tài liệu"
+            val isActive = key == activeKey
+            val accent = when (tab) {
+                is ActiveViewer.Docx -> Color(FileCategory.WORD.accentHex)
+                is ActiveViewer.Xlsx -> Color(FileCategory.EXCEL.accentHex)
+                is ActiveViewer.Pptx -> Color(FileCategory.PPT.accentHex)
+                is ActiveViewer.Pdf -> Color(FileCategory.PDF.accentHex)
+                is ActiveViewer.Epub -> Color(FileCategory.EBOOK.accentHex)
+                else -> g.accentCyan
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isActive) accent.copy(alpha = 0.22f) else g.glassSurface)
+                    .border(
+                        1.dp,
+                        if (isActive) accent.copy(alpha = 0.72f) else g.glassBorderBottom,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable { onSelectTab(tab) }
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isActive) g.textPrimary else g.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 135.dp)
+                )
+                Spacer(Modifier.width(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable { onCloseTab(tab) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Đóng tab",
+                        tint = g.textMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(g.glassSurface)
+                .border(1.dp, g.glassBorderTop, CircleShape)
+                .clickable { onAddTab() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Mở thêm tài liệu",
+                tint = g.accentCyan,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

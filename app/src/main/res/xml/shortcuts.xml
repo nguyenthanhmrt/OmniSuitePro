@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan_pdf"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_scan_short"
+        android:shortcutLongLabel="@string/sc_scan_long">
+        <intent
+            android:action="com.omnisuite.pro.SHORTCUT_SCANNER"
+            android:targetPackage="com.omnisuite.pro"
+            android:targetClass="com.omnisuite.pro.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_word"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_word_short"
+        android:shortcutLongLabel="@string/sc_word_long">
+        <intent
+            android:action="com.omnisuite.pro.SHORTCUT_NEW_WORD"
+            android:targetPackage="com.omnisuite.pro"
+            android:targetClass="com.omnisuite.pro.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="media_converter"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_media_short"
+        android:shortcutLongLabel="@string/sc_media_long">
+        <intent
+            android:action="com.omnisuite.pro.SHORTCUT_MEDIA"
+            android:targetPackage="com.omnisuite.pro"
+            android:targetClass="com.omnisuite.pro.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_vault"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_vault_short"
+        android:shortcutLongLabel="@string/sc_vault_long">
+        <intent
+            android:action="com.omnisuite.pro.SHORTCUT_VAULT"
+            android:targetPackage="com.omnisuite.pro"
+            android:targetClass="com.omnisuite.pro.MainActivity" />
+    </shortcut>
+</shortcuts>

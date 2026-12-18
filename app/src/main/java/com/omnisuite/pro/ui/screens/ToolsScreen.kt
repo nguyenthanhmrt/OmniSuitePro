@@ -1,7 +1,10 @@
 package com.omnisuite.pro.ui.screens
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,10 +19,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -32,8 +37,12 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicVideo
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Speed
@@ -50,6 +59,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -60,21 +70,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnisuite.pro.ai.AiConfig
 import com.omnisuite.pro.ai.AiProvider
 import com.omnisuite.pro.ai.OmniTtsController
+import com.omnisuite.pro.data.QrTools
 import com.omnisuite.pro.data.TrashEntry
 import com.omnisuite.pro.data.WifiLanServer
+import com.omnisuite.pro.media.ImageBatchFormat
 import com.omnisuite.pro.media.ImageExportFormat
 import com.omnisuite.pro.model.AppThemeMode
 import com.omnisuite.pro.model.FileCategory
@@ -93,6 +108,7 @@ fun ToolsScreen(
     onCreateWordTemplate: (WordTemplateType, String) -> Unit,
     onOpenScanner: () -> Unit,
     onOpenMediaConverter: (Int) -> Unit,
+    onOpenQrStudio: (String) -> Unit = {},
     onOpenSystemPicker: () -> Unit,
     onMergePdfs: (List<OmniFileItem>, String) -> Unit,
     onSplitPdf: (OmniFileItem, String, String) -> Unit,
@@ -100,6 +116,9 @@ fun ToolsScreen(
     onWatermarkPdf: (OmniFileItem, String, Int) -> Unit,
     onCompressPdf: (OmniFileItem, PdfCompressLevel) -> Unit,
     onConvertImage: (OmniFileItem, ImageExportFormat, Int) -> Unit,
+    onBatchConvertImages: (List<OmniFileItem>, ImageBatchFormat, Int, Int) -> Unit = { _, _, _, _ -> },
+    onExportAppBackup: () -> Unit = {},
+    onImportAppBackup: () -> Unit = {},
     onCreateZip: (List<OmniFileItem>, String) -> Unit,
     onScanDuplicates: () -> Unit,
     onDeleteDuplicateFile: (OmniFileItem) -> Unit,
@@ -128,6 +147,7 @@ fun ToolsScreen(
     var showCompressPdfDialog by remember { mutableStateOf(false) }
     var showTemplatesDialog by remember { mutableStateOf(false) }
     var showImgConvertDialog by remember { mutableStateOf(false) }
+    var showBatchImgDialog by remember { mutableStateOf(false) }
     var showCreateZipDialog by remember { mutableStateOf(false) }
     var showCleanerDialog by remember { mutableStateOf(false) }
     var showTrashDialog by remember { mutableStateOf(false) }
@@ -171,6 +191,16 @@ fun ToolsScreen(
                 }
                 MiniToolCard(Modifier.weight(1f), Icons.Rounded.LibraryMusic, g.accentEmerald, "Ghép Nhạc", "Gộp nhiều MP3") {
                     onOpenMediaConverter(3)
+                }
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MiniToolCard(Modifier.weight(1f), Icons.Rounded.Movie, g.accentIndigo, "Ghép Video", "Nối nhiều MP4") {
+                    onOpenMediaConverter(4)
+                }
+                MiniToolCard(Modifier.weight(1f), Icons.Rounded.MusicVideo, g.accentAmber, "Nhạc→Video", "Lồng MP3 vào Video") {
+                    onOpenMediaConverter(5)
                 }
             }
         }
@@ -232,6 +262,9 @@ fun ToolsScreen(
             Text("Truyền Tệp Wi-Fi • Nén ZIP • Dọn Bộ Nhớ", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
         }
         item {
+            val wifiQr = remember(wifiState.isRunning, wifiState.url) {
+                if (wifiState.isRunning && wifiState.url.isNotBlank()) QrTools.generateQrBitmap(wifiState.url, 320) else null
+            }
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 18.dp,
@@ -239,33 +272,96 @@ fun ToolsScreen(
                 accentGlow = if (wifiState.isRunning) g.accentEmerald else g.accentCyan,
                 onClick = onToggleWifiShare
             ) {
-                Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Wifi, contentDescription = null, tint = if (wifiState.isRunning) g.accentEmerald else g.accentCyan, modifier = Modifier.size(28.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (wifiState.isRunning) "Wi-Fi Share ĐANG BẬT: ${wifiState.url}" else "Truyền Tệp Wi-Fi LAN (PC ↔ Điện thoại)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = g.textPrimary
-                        )
-                        Text(
-                            if (wifiState.isRunning) "${wifiState.lastEvent} (Đã nhận ${wifiState.uploadedCount} tệp)"
-                            else "Bật Web Server cục bộ gửi/tải tài liệu qua trình duyệt không cần dây cáp",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (wifiState.isRunning) g.accentEmerald else g.textMuted
-                        )
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Wifi, contentDescription = null, tint = if (wifiState.isRunning) g.accentEmerald else g.accentCyan, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (wifiState.isRunning) "Wi-Fi Share ĐANG BẬT: ${wifiState.url}" else "Truyền Tệp Wi-Fi LAN (PC ↔ Điện thoại)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = g.textPrimary
+                            )
+                            Text(
+                                if (wifiState.isRunning) "${wifiState.lastEvent} (Đã nhận ${wifiState.uploadedCount} tệp)"
+                                else "Bật Web Server cục bộ gửi/tải tài liệu qua trình duyệt không cần dây cáp",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (wifiState.isRunning) g.accentEmerald else g.textMuted
+                            )
+                        }
+                        Switch(checked = wifiState.isRunning, onCheckedChange = { onToggleWifiShare() })
                     }
-                    Switch(checked = wifiState.isRunning, onCheckedChange = { onToggleWifiShare() })
+                    if (wifiQr != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White)
+                                    .padding(6.dp)
+                            ) {
+                                Image(
+                                    bitmap = wifiQr.asImageBitmap(),
+                                    contentDescription = "QR Wi-Fi Share",
+                                    modifier = Modifier.size(92.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Quét mã QR bằng điện thoại khác hoặc máy tính để mở ngay trang truyền tệp.", fontSize = 12.sp, color = g.textSecondary)
+                                OutlinedButton(onClick = { onOpenQrStudio(wifiState.url) }) {
+                                    Text("Phóng to QR")
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+        item {
+            ToolRowCard(
+                icon = Icons.Rounded.QrCode2,
+                accent = g.accentCyan,
+                title = "QR Code Studio Pro (Tạo & Quét QR / Mã vạch)",
+                subtitle = "Tạo mã QR Wi-Fi/Link/Danh thiếp, quét QR qua Camera hoặc ảnh thư viện",
+                onClick = { onOpenQrStudio("") }
+            )
         }
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MiniToolCard(Modifier.weight(1f), Icons.Rounded.Archive, Color(0xFFEAB308), "Tạo ZIP", "Nén nhiều tệp") {
                     showCreateZipDialog = true
                 }
-                MiniToolCard(Modifier.weight(1f), Icons.Rounded.Transform, Color(0xFFEC4899), "Đổi đuôi ảnh", "JPG/PNG/WEBP") {
-                    showImgConvertDialog = true
+                MiniToolCard(Modifier.weight(1f), Icons.Rounded.Transform, Color(0xFFEC4899), "Nén ảnh loạt", "WebP/JPG/PNG") {
+                    showBatchImgDialog = true
+                }
+            }
+        }
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, accentGlow = g.accentIndigo) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Backup, contentDescription = null, tint = g.accentIndigo, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sao lưu & Khôi phục gói .omni_backup", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                            Text("Lưu trọn Yêu thích, Playlist, Cấu hình AI & Kho ẩn AES-256 khi đổi máy", style = MaterialTheme.typography.labelMedium, color = g.textMuted)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = onExportAppBackup, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Xuất Backup")
+                        }
+                        OutlinedButton(onClick = onImportAppBackup, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Khôi phục")
+                        }
+                    }
                 }
             }
         }
@@ -738,6 +834,72 @@ fun ToolsScreen(
                 }) { Text("Chuyển đổi") }
             },
             dismissButton = { TextButton(onClick = { showImgConvertDialog = false }) { Text("Hủy") } }
+        )
+    }
+
+    // Batch Image Compress / Convert Dialog
+    if (showBatchImgDialog) {
+        val selectedBatch = remember { mutableStateListOf<OmniFileItem>() }
+        var batchFmt by remember { mutableStateOf(ImageBatchFormat.WEBP) }
+        var batchQuality by remember { mutableFloatStateOf(82f) }
+        var maxDim by remember { mutableIntStateOf(1920) }
+        AlertDialog(
+            onDismissRequest = { showBatchImgDialog = false },
+            title = { Text("Nén & Đổi đuôi Ảnh hàng loạt (${selectedBatch.size})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (imageFiles.isEmpty()) {
+                        Text("Chưa có ảnh nào trên máy.")
+                    } else {
+                        LazyColumn(modifier = Modifier.heightIn(max = 170.dp)) {
+                            items(imageFiles.take(60), key = { "b_${it.id}" }) { img ->
+                                val checked = img in selectedBatch
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        if (checked) selectedBatch.remove(img) else selectedBatch.add(img)
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(checked = checked, onCheckedChange = {
+                                        if (it) selectedBatch.add(img) else selectedBatch.remove(img)
+                                    })
+                                    Text("${img.name} (${formatFileSize(img.sizeBytes)})", maxLines = 1, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        ImageBatchFormat.entries.forEach { f ->
+                            Row(Modifier.fillMaxWidth().clickable { batchFmt = f }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = batchFmt == f, onClick = { batchFmt = f })
+                                Text(f.labelVi, fontSize = 13.sp)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0 to "Gốc", 1920 to "Full HD", 1280 to "HD nhẹ").forEach { (dim, lbl) ->
+                                val act = maxDim == dim
+                                Text(
+                                    lbl,
+                                    fontSize = 11.5.sp,
+                                    color = if (act) g.accentCyan else g.textSecondary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (act) g.accentCyan.copy(alpha = 0.22f) else g.glassSurface)
+                                        .clickable { maxDim = dim }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text("Chất lượng nén: ${batchQuality.toInt()}%", fontSize = 12.sp)
+                        Slider(value = batchQuality, onValueChange = { batchQuality = it }, valueRange = 40f..100f)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(enabled = selectedBatch.isNotEmpty(), onClick = {
+                    onBatchConvertImages(selectedBatch.toList(), batchFmt, batchQuality.toInt(), maxDim)
+                    showBatchImgDialog = false
+                }) { Text("Nén ${selectedBatch.size} ảnh") }
+            },
+            dismissButton = { TextButton(onClick = { showBatchImgDialog = false }) { Text("Hủy") } }
         )
     }
 

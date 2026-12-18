@@ -47,10 +47,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -115,8 +115,8 @@ fun MediaConverterScreen(
         allFiles.filter { it.category == FileCategory.VIDEO || it.category == FileCategory.AUDIO }
     }
 
-    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
-    val tabLabels = listOf("Đổi Video", "Sang MP3", "Cắt MP3", "Ghép Nhạc")
+    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
+    val tabLabels = listOf("Đổi Video", "Sang MP3", "Cắt MP3", "Ghép Nhạc", "Ghép Video", "Nhạc→Video")
 
     // Shared processing state
     var isProcessing by remember { mutableStateOf(false) }
@@ -167,6 +167,16 @@ fun MediaConverterScreen(
     val mergeList = remember { mutableStateListOf<OmniFileItem>() }
     var mergeBitrate by remember { mutableIntStateOf(192) }
     var mergeOutName by remember { mutableStateOf("NhacGhep_Mix") }
+
+    // Tab 4: Video Merger
+    val mergeVideosList = remember { mutableStateListOf<OmniFileItem>() }
+    var mergeVideoRes by remember { mutableStateOf(VideoResolutionPreset.HD_720) }
+    var mergeVideoOutName by remember { mutableStateOf("VideoGhep_Mix") }
+
+    // Tab 5: Mux Audio into Video
+    var muxVideoItem by remember { mutableStateOf(videos.firstOrNull()) }
+    var muxAudioItem by remember { mutableStateOf(audios.firstOrNull()) }
+    var muxOutName by remember { mutableStateOf("Video_NhacNen") }
 
     // File Picker Dialog
     var pickerMode by remember { mutableStateOf<String?>(null) }
@@ -240,8 +250,9 @@ fun MediaConverterScreen(
                 }
             }
 
-            TabRow(
+            ScrollableTabRow(
                 selectedTabIndex = selectedTab,
+                edgePadding = 8.dp,
                 containerColor = g.glassSurface,
                 contentColor = g.accentCyan,
                 modifier = Modifier.clip(RoundedCornerShape(16.dp))
@@ -751,6 +762,159 @@ fun MediaConverterScreen(
                             }
                         }
                     }
+
+                    4 -> { // TAB 4: MERGE MULTIPLE VIDEOS
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 16.dp,
+                            accentGlow = g.accentCyan,
+                            onClick = { pickerMode = "VIDEO_MERGE" }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.VideoFile, contentDescription = null, tint = g.accentCyan)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Chọn thêm Video để ghép (${mergeVideosList.size} video)", color = g.textPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        if (mergeVideosList.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                mergeVideosList.forEachIndexed { idx, vid ->
+                                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 12.dp) {
+                                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("${idx + 1}. ${vid.name}", modifier = Modifier.weight(1f), color = g.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            IconButton(enabled = idx > 0, onClick = {
+                                                val v = mergeVideosList.removeAt(idx)
+                                                mergeVideosList.add(idx - 1, v)
+                                            }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Lên", tint = g.textPrimary, modifier = Modifier.size(17.dp))
+                                            }
+                                            IconButton(enabled = idx < mergeVideosList.lastIndex, onClick = {
+                                                val v = mergeVideosList.removeAt(idx)
+                                                mergeVideosList.add(idx + 1, v)
+                                            }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Xuống", tint = g.textPrimary, modifier = Modifier.size(17.dp))
+                                            }
+                                            IconButton(onClick = { mergeVideosList.removeAt(idx) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Bỏ", tint = g.accentRose, modifier = Modifier.size(17.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                VideoResolutionPreset.entries.forEach { res ->
+                                    val act = mergeVideoRes == res
+                                    Text(
+                                        res.labelVi,
+                                        fontSize = 12.sp,
+                                        color = if (act) g.accentCyan else g.textSecondary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (act) g.accentCyan.copy(alpha = 0.22f) else g.glassSurface)
+                                            .clickable { mergeVideoRes = res }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = mergeVideoOutName,
+                                onValueChange = { mergeVideoOutName = it },
+                                label = { Text("Tên tệp Video sau khi ghép (.mp4)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Button(
+                                enabled = !isProcessing && mergeVideosList.size >= 2,
+                                onClick = {
+                                    scope.launch {
+                                        isProcessing = true
+                                        progress = 0f
+                                        statusLabel = "Đang ghép ${mergeVideosList.size} video..."
+                                        val safe = mergeVideoOutName.trim().ifBlank { "VideoGhep" }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                        val outFile = File(repo.getWorkspaceDir(), "$safe.mp4")
+                                        MediaConverterEngine.mergeVideos(
+                                            context = ctx,
+                                            inputUris = mergeVideosList.map { itemUri(it) },
+                                            outputFile = outFile,
+                                            resolution = mergeVideoRes,
+                                            onProgress = { progress = it }
+                                        ).onSuccess { f ->
+                                            lastOutput = f to FileCategory.VIDEO
+                                            onMessage("Đã ghép thành công: ${f.name}")
+                                        }.onFailure { err ->
+                                            onMessage("Lỗi ghép video: ${err.message}")
+                                        }
+                                        isProcessing = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) {
+                                Text("Ghép ${mergeVideosList.size} Video thành 1 MP4")
+                            }
+                        }
+                    }
+
+                    5 -> { // TAB 5: MUX / ADD BACKGROUND AUDIO INTO VIDEO
+                        PickedFileCard(
+                            label = "1. Video gốc (sẽ thay bằng nhạc mới)",
+                            item = muxVideoItem,
+                            placeholder = "Chạm để chọn Video",
+                            onPick = { pickerMode = "MUX_VIDEO" }
+                        )
+                        PickedFileCard(
+                            label = "2. Bài nhạc nền (MP3 / M4A / WAV)",
+                            item = muxAudioItem,
+                            placeholder = "Chạm để chọn Nhạc nền",
+                            onPick = { pickerMode = "MUX_AUDIO" }
+                        )
+                        if (muxVideoItem != null && muxAudioItem != null) {
+                            OutlinedTextField(
+                                value = muxOutName,
+                                onValueChange = { muxOutName = it },
+                                label = { Text("Tên Video đầu ra (.mp4)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                enabled = !isProcessing,
+                                onClick = {
+                                    val v = muxVideoItem ?: return@Button
+                                    val a = muxAudioItem ?: return@Button
+                                    scope.launch {
+                                        isProcessing = true
+                                        progress = 0f
+                                        statusLabel = "Đang lồng nhạc nền vào Video..."
+                                        val safe = muxOutName.trim().ifBlank { "Video_NhacNen" }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                        val outFile = File(repo.getWorkspaceDir(), "$safe.mp4")
+                                        MediaConverterEngine.muxAudioIntoVideo(
+                                            context = ctx,
+                                            videoUri = itemUri(v),
+                                            audioUri = itemUri(a),
+                                            outputFile = outFile,
+                                            onProgress = { progress = it }
+                                        ).onSuccess { f ->
+                                            lastOutput = f to FileCategory.VIDEO
+                                            onMessage("Đã lồng nhạc thành công: ${f.name}")
+                                        }.onFailure { err ->
+                                            onMessage("Lỗi lồng nhạc: ${err.message}")
+                                        }
+                                        isProcessing = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) {
+                                Text("Lồng nhạc vào Video & Xuất MP4")
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
             }
@@ -760,10 +924,11 @@ fun MediaConverterScreen(
     // Media File Picker Dialog
     pickerMode?.let { mode ->
         val candidates = when (mode) {
-            "VIDEO" -> videos
+            "VIDEO", "VIDEO_MERGE", "MUX_VIDEO" -> videos
             "ANY_MEDIA" -> videosAndAudios
             else -> audios
         }
+        val isMulti = mode == "AUDIO_MERGE" || mode == "VIDEO_MERGE"
         AlertDialog(
             onDismissRequest = { pickerMode = null },
             title = { Text("Chọn tệp (${candidates.size})") },
@@ -773,7 +938,11 @@ fun MediaConverterScreen(
                 } else {
                     LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(candidates, key = { it.id }) { item ->
-                            val isChecked = mode == "AUDIO_MERGE" && item in mergeList
+                            val isChecked = when (mode) {
+                                "AUDIO_MERGE" -> item in mergeList
+                                "VIDEO_MERGE" -> item in mergeVideosList
+                                else -> false
+                            }
                             GlassCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 cornerRadius = 12.dp,
@@ -794,13 +963,29 @@ fun MediaConverterScreen(
                                         "AUDIO_MERGE" -> {
                                             if (item in mergeList) mergeList.remove(item) else mergeList.add(item)
                                         }
+                                        "VIDEO_MERGE" -> {
+                                            if (item in mergeVideosList) mergeVideosList.remove(item) else mergeVideosList.add(item)
+                                        }
+                                        "MUX_VIDEO" -> {
+                                            muxVideoItem = item
+                                            pickerMode = null
+                                        }
+                                        "MUX_AUDIO" -> {
+                                            muxAudioItem = item
+                                            pickerMode = null
+                                        }
                                     }
                                 }
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (mode == "AUDIO_MERGE") {
-                                        Checkbox(checked = isChecked, onCheckedChange = {
-                                            if (it) mergeList.add(item) else mergeList.remove(item)
+                                    if (isMulti) {
+                                        Checkbox(checked = isChecked, onCheckedChange = { checked ->
+                                            val target = if (mode == "VIDEO_MERGE") mergeVideosList else mergeList
+                                            if (checked) {
+                                                if (item !in target) target.add(item)
+                                            } else {
+                                                target.remove(item)
+                                            }
                                         })
                                     } else {
                                         CategoryIconBadge(item.category, size = 34.dp)

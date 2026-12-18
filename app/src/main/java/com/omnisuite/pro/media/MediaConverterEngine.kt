@@ -1,10 +1,13 @@
 package com.omnisuite.pro.media
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -14,6 +17,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -51,6 +55,12 @@ enum class AudioOutputFormat(val labelVi: String, val ext: String) {
     MP3("MP3 (Chuẩn quốc tế)", "mp3"),
     M4A("M4A (AAC chất lượng cao)", "m4a"),
     WAV("WAV (PCM Lossless không nén)", "wav")
+}
+
+enum class ImageBatchFormat(val labelVi: String, val ext: String) {
+    WEBP("WebP (Siêu nhẹ)", "webp"),
+    JPEG("JPG (Tương thích cao)", "jpg"),
+    PNG("PNG (Không nén)", "png")
 }
 
 object MediaConverterEngine {
@@ -667,6 +677,181 @@ object MediaConverterEngine {
         RandomAccessFile(wavFile, "rw").use { raf ->
             raf.seek(0)
             raf.write(header)
+        }
+    }
+
+    /**
+     * Ghép 2 hoặc nhiều Video nối tiếp nhau bằng Media3 Transformer Composition.
+     */
+    @OptIn(UnstableApi::class)
+    suspend fun mergeVideos(
+        context: Context,
+        inputUris: List<Uri>,
+        outputFile: File,
+        resolution: VideoResolutionPreset = VideoResolutionPreset.HD_720,
+        onProgress: (Float) -> Unit
+    ): Result<File> = withContext(Dispatchers.Main) {
+        runCatching {
+            require(inputUris.size >= 2) { "Vui lòng chọn ít nhất 2 video để ghép" }
+            outputFile.parentFile?.mkdirs()
+            if (outputFile.exists()) outputFile.delete()
+
+            val videoEffects = buildList {
+                if (resolution.heightPx > 0) add(Presentation.createForHeight(resolution.heightPx))
+            }
+            val editedItems = inputUris.map { uri ->
+                EditedMediaItem.Builder(MediaItem.fromUri(uri))
+                    .setEffects(Effects(emptyList(), videoEffects))
+                    .build()
+            }
+            val sequence = EditedMediaItemSequence.Builder(editedItems).build()
+            val composition = Composition.Builder(listOf(sequence)).build()
+
+            runTransformerComposition(
+                context = context,
+                composition = composition,
+                outputFile = outputFile,
+                videoMime = MimeTypes.VIDEO_H264,
+                audioMime = MimeTypes.AUDIO_AAC,
+                onProgress = onProgress
+            )
+        }
+    }
+
+    /**
+     * Ghép / Thay nhạc nền MP3/M4A/WAV vào Video bằng Media3 Composition đa rãnh (Video + Audio song song).
+     */
+    @OptIn(UnstableApi::class)
+    suspend fun muxAudioIntoVideo(
+        context: Context,
+        videoUri: Uri,
+        audioUri: Uri,
+        outputFile: File,
+        onProgress: (Float) -> Unit
+    ): Result<File> = withContext(Dispatchers.Main) {
+        runCatching {
+            outputFile.parentFile?.mkdirs()
+            if (outputFile.exists()) outputFile.delete()
+
+            val videoOnly = EditedMediaItem.Builder(MediaItem.fromUri(videoUri))
+                .setRemoveAudio(true)
+                .build()
+            val audioOnly = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
+                .setRemoveVideo(true)
+                .build()
+
+            val videoSeq = EditedMediaItemSequence.Builder(listOf(videoOnly)).build()
+            val audioSeq = EditedMediaItemSequence.Builder(listOf(audioOnly)).build()
+            val composition = Composition.Builder(listOf(videoSeq, audioSeq)).build()
+
+            runTransformerComposition(
+                context = context,
+                composition = composition,
+                outputFile = outputFile,
+                videoMime = MimeTypes.VIDEO_H264,
+                audioMime = MimeTypes.AUDIO_AAC,
+                onProgress = onProgress
+            )
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun runTransformerComposition(
+        context: Context,
+        composition: Composition,
+        outputFile: File,
+        videoMime: String,
+        audioMime: String,
+        onProgress: (Float) -> Unit
+    ): File = suspendCancellableCoroutine { cont ->
+        val handler = Handler(Looper.getMainLooper())
+        val holder = ProgressHolder()
+        var pollRunnable: Runnable? = null
+
+        val transformer = Transformer.Builder(context)
+            .setVideoMimeType(videoMime)
+            .setAudioMimeType(audioMime)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(comp: Composition, exportResult: ExportResult) {
+                    pollRunnable?.let { handler.removeCallbacks(it) }
+                    onProgress(1f)
+                    if (cont.isActive) cont.resume(outputFile)
+                }
+
+                override fun onError(comp: Composition, exportResult: ExportResult, exportException: ExportException) {
+                    pollRunnable?.let { handler.removeCallbacks(it) }
+                    if (cont.isActive) cont.cancel(exportException)
+                }
+            })
+            .build()
+
+        pollRunnable = object : Runnable {
+            override fun run() {
+                if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress((holder.progress / 100f).coerceIn(0f, 0.99f))
+                }
+                if (cont.isActive) handler.postDelayed(this, 250L)
+            }
+        }
+
+        transformer.start(composition, outputFile.absolutePath)
+        handler.postDelayed(pollRunnable, 250L)
+
+        cont.invokeOnCancellation {
+            pollRunnable.let { handler.removeCallbacks(it) }
+            transformer.cancel()
+        }
+    }
+
+    /**
+     * Nén & đổi định dạng ảnh hàng loạt (WebP / JPG / PNG) kèm tùy chọn thu nhỏ kích thước tối đa.
+     */
+    suspend fun batchConvertImages(
+        sourceFiles: List<File>,
+        outputDir: File,
+        format: ImageBatchFormat,
+        quality: Int = 82,
+        maxDimPx: Int = 1920,
+        onProgress: (Float) -> Unit = {}
+    ): Result<List<File>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(sourceFiles.isNotEmpty()) { "Chưa chọn ảnh nào để nén" }
+            outputDir.mkdirs()
+            val outFiles = mutableListOf<File>()
+            val compressFmt = when (format) {
+                ImageBatchFormat.JPEG -> Bitmap.CompressFormat.JPEG
+                ImageBatchFormat.PNG -> Bitmap.CompressFormat.PNG
+                ImageBatchFormat.WEBP -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+            }
+            val safeQuality = quality.coerceIn(35, 100)
+
+            sourceFiles.forEachIndexed { idx, src ->
+                if (!src.exists()) return@forEachIndexed
+                val raw = BitmapFactory.decodeFile(src.absolutePath) ?: return@forEachIndexed
+                val scaled = if (maxDimPx > 0 && (raw.width > maxDimPx || raw.height > maxDimPx)) {
+                    val ratio = minOf(maxDimPx.toFloat() / raw.width, maxDimPx.toFloat() / raw.height)
+                    val nw = (raw.width * ratio).roundToInt().coerceAtLeast(1)
+                    val nh = (raw.height * ratio).roundToInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(raw, nw, nh, true).also {
+                        if (it !== raw) raw.recycle()
+                    }
+                } else {
+                    raw
+                }
+                val dst = File(outputDir, "${src.nameWithoutExtension}_opt_${System.currentTimeMillis() % 10000}.${format.ext}")
+                FileOutputStream(dst).use { fos ->
+                    scaled.compress(compressFmt, safeQuality, fos)
+                }
+                scaled.recycle()
+                outFiles.add(dst)
+                onProgress((idx + 1).toFloat() / sourceFiles.size.toFloat())
+            }
+            outFiles
         }
     }
 }

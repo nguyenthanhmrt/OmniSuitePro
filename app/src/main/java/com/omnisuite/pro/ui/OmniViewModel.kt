@@ -8,6 +8,7 @@ import com.omnisuite.pro.OmniSuiteApp
 import com.omnisuite.pro.ai.AiAssistantEngine
 import com.omnisuite.pro.ai.AiConfig
 import com.omnisuite.pro.data.AppUpdater
+import com.omnisuite.pro.data.BackupAndHistoryManager
 import com.omnisuite.pro.data.DuplicateGroup
 import com.omnisuite.pro.data.FileRepository
 import com.omnisuite.pro.data.StorageProManager
@@ -16,7 +17,9 @@ import com.omnisuite.pro.data.UpdateUiState
 import com.omnisuite.pro.data.VaultManager
 import com.omnisuite.pro.data.WifiLanServer
 import com.omnisuite.pro.data.ZipEngine
+import com.omnisuite.pro.media.ImageBatchFormat
 import com.omnisuite.pro.media.ImageExportFormat
+import com.omnisuite.pro.media.MediaConverterEngine
 import com.omnisuite.pro.media.MediaProTools
 import com.omnisuite.pro.media.OmniAudioController
 import com.omnisuite.pro.model.ActiveViewer
@@ -28,6 +31,7 @@ import com.omnisuite.pro.model.OmniFileItem
 import com.omnisuite.pro.model.SortMode
 import com.omnisuite.pro.model.StorageStats
 import com.omnisuite.pro.model.VaultEntry
+import com.omnisuite.pro.model.tabKeyOrNull
 import com.omnisuite.pro.office.DocxEngine
 import com.omnisuite.pro.office.PptxEngine
 import com.omnisuite.pro.office.WordTemplateType
@@ -62,6 +66,7 @@ data class OmniUiState(
     val vaultEntries: List<VaultEntry> = emptyList(),
     val hasVaultPin: Boolean = false,
     val activeViewer: ActiveViewer = ActiveViewer.None,
+    val openDocTabs: List<ActiveViewer> = emptyList(),
     val statusMessage: String? = null,
     val hasFullStoragePermission: Boolean = false,
     val trashEntries: List<TrashEntry> = emptyList(),
@@ -78,6 +83,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     val vault: VaultManager = app.vaultManager
     val aiEngine: AiAssistantEngine = app.aiEngine
     val storagePro: StorageProManager = app.storagePro
+    val backupManager: BackupAndHistoryManager = app.backupManager
 
     private val _uiState = MutableStateFlow(
         OmniUiState(
@@ -194,6 +200,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                 FileCategory.PPT -> ActiveViewer.Pptx(item)
                 FileCategory.PDF -> ActiveViewer.Pdf(item)
                 FileCategory.TEXT -> ActiveViewer.Text(item)
+                FileCategory.EBOOK -> ActiveViewer.Epub(item)
                 FileCategory.IMAGE -> {
                     val images = _uiState.value.allFiles.filter { it.category == FileCategory.IMAGE }
                     val gallery = if (images.any { it.id == item.id }) images else listOf(item) + images
@@ -210,7 +217,110 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                 FileCategory.ZIP -> ActiveViewer.Zip(item)
                 else -> ActiveViewer.Text(item)
             }
-            _uiState.update { it.copy(activeViewer = viewer) }
+            _uiState.update { st ->
+                val key = viewer.tabKeyOrNull()
+                val nextTabs = if (key != null) {
+                    val exists = st.openDocTabs.any { it.tabKeyOrNull() == key }
+                    if (exists) st.openDocTabs.map { if (it.tabKeyOrNull() == key) viewer else it }
+                    else (st.openDocTabs + viewer).takeLast(8)
+                } else {
+                    st.openDocTabs
+                }
+                st.copy(activeViewer = viewer, openDocTabs = nextTabs)
+            }
+        }
+    }
+
+    fun switchToDocTab(viewer: ActiveViewer) {
+        _uiState.update { it.copy(activeViewer = viewer) }
+    }
+
+    fun closeDocTab(viewer: ActiveViewer) {
+        val targetKey = viewer.tabKeyOrNull() ?: return
+        _uiState.update { st ->
+            val remaining = st.openDocTabs.filterNot { it.tabKeyOrNull() == targetKey }
+            val nextActive = if (st.activeViewer.tabKeyOrNull() == targetKey) {
+                remaining.lastOrNull() ?: ActiveViewer.None
+            } else {
+                st.activeViewer
+            }
+            st.copy(openDocTabs = remaining, activeViewer = nextActive)
+        }
+    }
+
+    fun openQrStudio(initialText: String = "") {
+        _uiState.update { it.copy(activeViewer = ActiveViewer.QrStudio(initialText)) }
+    }
+
+    fun exportAppBackup() {
+        viewModelScope.launch {
+            val dest = File(repo.getWorkspaceDir(), "Backups")
+            backupManager.exportAppBackup(dest)
+                .onSuccess { f ->
+                    showMessage("Đã xuất gói sao lưu: ${f.name} (Documents/OmniSuitePro/Backups)")
+                    refreshFiles()
+                }
+                .onFailure { err -> showMessage("Lỗi sao lưu: ${err.message}") }
+        }
+    }
+
+    fun importAppBackup(uri: Uri) {
+        viewModelScope.launch {
+            val temp = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = File(app.cacheDir, "restore_${System.currentTimeMillis()}.omni_backup")
+                    app.contentResolver.openInputStream(uri)?.use { inp ->
+                        out.outputStream().use { inp.copyTo(it) }
+                    }
+                    out
+                }.getOrNull()
+            }
+            if (temp == null || !temp.exists()) {
+                showMessage("Không thể đọc tệp .omni_backup đã chọn")
+                return@launch
+            }
+            backupManager.importAppBackup(temp)
+                .onSuccess { count ->
+                    temp.delete()
+                    showMessage("Đã khôi phục $count mục cài đặt & Kho ẩn! Đang làm mới...")
+                    _uiState.update {
+                        it.copy(
+                            playlists = repo.getPlaylists(),
+                            vaultEntries = vault.listEntries(),
+                            hasVaultPin = vault.hasPinConfigured(),
+                            aiConfig = aiEngine.loadConfig()
+                        )
+                    }
+                    refreshFiles()
+                }
+                .onFailure { err ->
+                    temp.delete()
+                    showMessage("Lỗi khôi phục: ${err.message}")
+                }
+        }
+    }
+
+    fun batchConvertImages(items: List<OmniFileItem>, format: ImageBatchFormat, quality: Int, maxDimPx: Int) {
+        viewModelScope.launch {
+            val files = items.mapNotNull { repo.ensureLocalFile(it) }
+            if (files.isEmpty()) {
+                showMessage("Không có ảnh hợp lệ để nén")
+                return@launch
+            }
+            showMessage("Đang nén ${files.size} ảnh sang ${format.ext.uppercase()}...")
+            val outDir = File(repo.getWorkspaceDir(), "AnhDaNen")
+            MediaConverterEngine.batchConvertImages(
+                sourceFiles = files,
+                outputDir = outDir,
+                format = format,
+                quality = quality,
+                maxDimPx = maxDimPx
+            ).onSuccess { done ->
+                showMessage("Đã nén xong ${done.size} ảnh lưu tại Documents/OmniSuitePro/AnhDaNen")
+                refreshFiles()
+            }.onFailure { err ->
+                showMessage("Lỗi nén ảnh hàng loạt: ${err.message}")
+            }
         }
     }
 

@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
@@ -61,9 +64,11 @@ import com.omnisuite.pro.model.FileCategory
 import com.omnisuite.pro.model.MainTab
 import com.omnisuite.pro.model.OmniFileItem
 import com.omnisuite.pro.model.formatFileSize
+import com.omnisuite.pro.model.tabKeyOrNull
 import com.omnisuite.pro.ui.OmniViewModel
 import com.omnisuite.pro.ui.screens.DocumentScannerScreen
 import com.omnisuite.pro.ui.screens.DocxEditorScreen
+import com.omnisuite.pro.ui.screens.EpubReaderScreen
 import com.omnisuite.pro.ui.screens.FilesScreen
 import com.omnisuite.pro.ui.screens.HomeScreen
 import com.omnisuite.pro.ui.screens.ImageViewerScreen
@@ -72,6 +77,7 @@ import com.omnisuite.pro.ui.screens.MediaHubScreen
 import com.omnisuite.pro.ui.screens.MusicPlayerScreen
 import com.omnisuite.pro.ui.screens.PdfStudioScreen
 import com.omnisuite.pro.ui.screens.PptxEditorScreen
+import com.omnisuite.pro.ui.screens.QrStudioScreen
 import com.omnisuite.pro.ui.screens.TextDocEditorScreen
 import com.omnisuite.pro.ui.screens.ToolsScreen
 import com.omnisuite.pro.ui.screens.VaultScreen
@@ -84,6 +90,7 @@ import com.omnisuite.pro.ui.theme.LiquidGlassBackdrop
 import com.omnisuite.pro.ui.theme.LocalLiquidGlass
 import com.omnisuite.pro.ui.theme.MiniAudioPlayerBar
 import com.omnisuite.pro.ui.theme.OmniSuiteTheme
+import com.omnisuite.pro.ui.theme.OpenDocumentTabsBar
 
 class MainActivity : ComponentActivity() {
 
@@ -140,10 +147,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val importBackupLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) viewModel.importAppBackup(uri)
+            }
+
             OmniSuiteTheme(themeMode = state.themeMode) {
                 OmniSuiteRoot(
                     viewModel = viewModel,
                     openSystemPicker = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                    importBackupPicker = { importBackupLauncher.launch(arrayOf("*/*")) },
                     requestFullStorage = { openAllFilesPermissionSettings() }
                 )
             }
@@ -171,9 +185,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        if (intent.action == Intent.ACTION_VIEW) {
-            val dataUri = intent.data ?: return
-            viewModel.openExternalUri(dataUri, intent.type)
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val dataUri = intent.data ?: return
+                viewModel.openExternalUri(dataUri, intent.type)
+            }
+            "com.omnisuite.pro.SHORTCUT_SCANNER" -> viewModel.openDocumentScanner()
+            "com.omnisuite.pro.SHORTCUT_NEW_WORD" -> viewModel.createNewDocument(FileCategory.WORD, "TaiLieu_${System.currentTimeMillis() % 1000}")
+            "com.omnisuite.pro.SHORTCUT_MEDIA" -> viewModel.openMediaConverter(2)
+            "com.omnisuite.pro.SHORTCUT_VAULT" -> viewModel.selectTab(MainTab.VAULT)
         }
     }
 
@@ -214,6 +234,7 @@ class MainActivity : ComponentActivity() {
 private fun OmniSuiteRoot(
     viewModel: OmniViewModel,
     openSystemPicker: () -> Unit,
+    importBackupPicker: () -> Unit,
     requestFullStorage: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -312,6 +333,7 @@ private fun OmniSuiteRoot(
                                 onCreateWordTemplate = { tpl, title -> viewModel.createWordFromTemplate(tpl, title) },
                                 onOpenScanner = { viewModel.openDocumentScanner() },
                                 onOpenMediaConverter = { tabIdx -> viewModel.openMediaConverter(tabIdx) },
+                                onOpenQrStudio = { initial -> viewModel.openQrStudio(initial) },
                                 onOpenSystemPicker = openSystemPicker,
                                 onMergePdfs = { items, out -> viewModel.mergePdfs(items, out) },
                                 onSplitPdf = { item, range, out -> viewModel.splitPdf(item, range, out) },
@@ -319,6 +341,9 @@ private fun OmniSuiteRoot(
                                 onWatermarkPdf = { item, text, alpha -> viewModel.watermarkPdf(item, text, alpha) },
                                 onCompressPdf = { item, level -> viewModel.compressPdf(item, level) },
                                 onConvertImage = { item, fmt, q -> viewModel.convertImageFormat(item, fmt, q) },
+                                onBatchConvertImages = { items, fmt, q, maxDim -> viewModel.batchConvertImages(items, fmt, q, maxDim) },
+                                onExportAppBackup = { viewModel.exportAppBackup() },
+                                onImportAppBackup = importBackupPicker,
                                 onCreateZip = { items, name -> viewModel.createZipArchive(items, name) },
                                 onScanDuplicates = { viewModel.scanDuplicates() },
                                 onDeleteDuplicateFile = { viewModel.deleteItem(it) },
@@ -372,41 +397,84 @@ private fun OmniSuiteRoot(
                 }
             }
 
-            is ActiveViewer.Docx -> DocxEditorScreen(
-                fileItem = viewer.file,
-                repo = viewModel.repo,
-                aiEngine = viewModel.aiEngine,
-                onClose = { viewModel.closeViewer() },
-                onMessage = { viewModel.showMessage(it) }
-            )
+            is ActiveViewer.Docx,
+            is ActiveViewer.Xlsx,
+            is ActiveViewer.Pptx,
+            is ActiveViewer.Text,
+            is ActiveViewer.Epub,
+            is ActiveViewer.Pdf -> {
+                val showTabsBar = state.openDocTabs.size >= 2
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (showTabsBar) {
+                        OpenDocumentTabsBar(
+                            tabs = state.openDocTabs,
+                            activeKey = viewer.tabKeyOrNull(),
+                            onSelectTab = { viewModel.switchToDocTab(it) },
+                            onCloseTab = { viewModel.closeDocTab(it) },
+                            onAddTab = { viewModel.closeViewer() }
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .then(if (showTabsBar) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)
+                    ) {
+                        when (viewer) {
+                            is ActiveViewer.Docx -> DocxEditorScreen(
+                                fileItem = viewer.file,
+                                repo = viewModel.repo,
+                                aiEngine = viewModel.aiEngine,
+                                backupManager = viewModel.backupManager,
+                                onClose = { viewModel.closeViewer() },
+                                onMessage = { viewModel.showMessage(it) }
+                            )
 
-            is ActiveViewer.Xlsx -> XlsxEditorScreen(
-                fileItem = viewer.file,
-                repo = viewModel.repo,
-                onClose = { viewModel.closeViewer() },
-                onMessage = { viewModel.showMessage(it) }
-            )
+                            is ActiveViewer.Xlsx -> XlsxEditorScreen(
+                                fileItem = viewer.file,
+                                repo = viewModel.repo,
+                                backupManager = viewModel.backupManager,
+                                onClose = { viewModel.closeViewer() },
+                                onMessage = { viewModel.showMessage(it) }
+                            )
 
-            is ActiveViewer.Pptx -> PptxEditorScreen(
-                fileItem = viewer.file,
-                repo = viewModel.repo,
-                onClose = { viewModel.closeViewer() },
-                onMessage = { viewModel.showMessage(it) }
-            )
+                            is ActiveViewer.Pptx -> PptxEditorScreen(
+                                fileItem = viewer.file,
+                                repo = viewModel.repo,
+                                onClose = { viewModel.closeViewer() },
+                                onMessage = { viewModel.showMessage(it) }
+                            )
 
-            is ActiveViewer.Text -> TextDocEditorScreen(
-                fileItem = viewer.file,
-                repo = viewModel.repo,
-                aiEngine = viewModel.aiEngine,
-                onClose = { viewModel.closeViewer() },
-                onMessage = { viewModel.showMessage(it) }
-            )
+                            is ActiveViewer.Text -> TextDocEditorScreen(
+                                fileItem = viewer.file,
+                                repo = viewModel.repo,
+                                aiEngine = viewModel.aiEngine,
+                                onClose = { viewModel.closeViewer() },
+                                onMessage = { viewModel.showMessage(it) }
+                            )
 
-            is ActiveViewer.Pdf -> PdfStudioScreen(
-                fileItem = viewer.file,
-                repo = viewModel.repo,
-                onClose = { viewModel.closeViewer() },
-                onMessage = { viewModel.showMessage(it) }
+                            is ActiveViewer.Epub -> EpubReaderScreen(
+                                fileItem = viewer.file,
+                                resolveFile = { viewModel.repo.ensureLocalFile(it) },
+                                onBack = { viewModel.closeViewer() }
+                            )
+
+                            is ActiveViewer.Pdf -> PdfStudioScreen(
+                                fileItem = viewer.file,
+                                repo = viewModel.repo,
+                                onClose = { viewModel.closeViewer() },
+                                onMessage = { viewModel.showMessage(it) }
+                            )
+
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+
+            is ActiveViewer.QrStudio -> QrStudioScreen(
+                initialText = viewer.initialText,
+                onBack = { viewModel.closeViewer() }
             )
 
             is ActiveViewer.Image -> ImageViewerScreen(

@@ -81,6 +81,7 @@ fun HomeScreen(
         FileCategory.PPT,
         FileCategory.PDF,
         FileCategory.TEXT,
+        FileCategory.EBOOK,
         FileCategory.IMAGE,
         FileCategory.VIDEO,
         FileCategory.AUDIO,
@@ -343,6 +344,9 @@ fun HomeScreen(
                                         )
                                     }
                                 }
+                            }
+                            repeat(3 - rowCats.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }

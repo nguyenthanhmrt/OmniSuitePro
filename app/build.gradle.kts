@@ -12,8 +12,8 @@ android {
         applicationId = "com.omnisuite.pro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "2.5.0"
+        versionCode = 8
+        versionName = "3.0.0"
     }
 
     signingConfigs {
@@ -88,6 +88,9 @@ dependencies {
 
     // Pure-Java LAME MP3 encoder (no JNI ABI bloat, real 128-320 kbps MP3)
     implementation("de.sciss:jump3r:1.0.5")
+
+    // ZXing core for QR Code generation & scanning (Wi-Fi Share QR + QR Studio)
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 

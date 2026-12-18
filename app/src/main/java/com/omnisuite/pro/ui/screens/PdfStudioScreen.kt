@@ -33,8 +33,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -55,6 +58,10 @@ import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshotFlow
 import com.omnisuite.pro.pdf.PdfPageOp
 import com.omnisuite.pro.pdf.PdfProTools
 import androidx.compose.material3.AlertDialog
@@ -151,10 +158,26 @@ fun PdfStudioScreen(
     var showSignaturePad by remember { mutableStateOf(false) }
     var savedSignatureStrokes by remember { mutableStateOf<List<List<NormalizedPoint>>>(emptyList()) }
 
-    // Bookmarks, Page Organizer & Overflow menu
+    // Bookmarks, Page Organizer, Continuous Scroll 120Hz & Thumbnail Strip
     var bookmarkedPages by remember(fileItem.id) { mutableStateOf<Set<Int>>(emptySet()) }
     var showOrganizer by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var isContinuousScroll by remember { mutableStateOf(true) }
+    var showThumbnails by remember { mutableStateOf(false) }
+    val continuousListState = rememberLazyListState()
+    val continuousPageCache = remember(fileItem.id) { mutableStateMapOf<Int, Bitmap>() }
+    val thumbnailCache = remember(fileItem.id) { mutableStateMapOf<Int, Bitmap>() }
+
+    // Sync visible page index while scrolling continuously
+    LaunchedEffect(continuousListState, isContinuousScroll, activeTool) {
+        if (isContinuousScroll && activeTool == AnnotationTool.NONE) {
+            snapshotFlow { continuousListState.firstVisibleItemIndex }.collect { idx ->
+                if (idx in 0 until pageCount && idx != currentPage) {
+                    currentPage = idx
+                }
+            }
+        }
+    }
 
     LaunchedEffect(fileItem.id) {
         isLoading = true
@@ -283,6 +306,23 @@ fun PdfStudioScreen(
                             }
                         )
                         DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.ViewAgenda, null, tint = g.accentCyan) },
+                            text = { Text(if (isContinuousScroll) "Chuyển chế độ Từng trang" else "Bật Cuộn dọc liên tục 120Hz") },
+                            onClick = {
+                                showMoreMenu = false
+                                isContinuousScroll = !isContinuousScroll
+                                if (isContinuousScroll) {
+                                    activeTool = AnnotationTool.NONE
+                                    scope.launch { continuousListState.scrollToItem(currentPage) }
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.ViewCarousel, null, tint = g.accentViolet) },
+                            text = { Text(if (showThumbnails) "Ẩn dải trang thu nhỏ" else "Hiện dải trang thu nhỏ") },
+                            onClick = { showMoreMenu = false; showThumbnails = !showThumbnails }
+                        )
+                        DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.GridView, null, tint = g.accentCyan) },
                             text = { Text("Quản lý trang (Xoay / Đổi thứ tự / Xóa)") },
                             onClick = { showMoreMenu = false; if (pageCount > 0) showOrganizer = true }
@@ -301,7 +341,7 @@ fun PdfStudioScreen(
                 }
             }
 
-            // Main PDF Page Canvas
+            // Main PDF Page Canvas (Continuous Vertical 120Hz OR Single-Page Annotatable Canvas)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -311,6 +351,70 @@ fun PdfStudioScreen(
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(color = Color(0xFFEF4444))
+                } else if (pageCount <= 0 || localPdf == null) {
+                    Text("Không thể hiển thị trang PDF này", color = g.textSecondary)
+                } else if (isContinuousScroll && activeTool == AnnotationTool.NONE) {
+                    LazyColumn(
+                        state = continuousListState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp)
+                    ) {
+                        items(pageCount, key = { it }) { pageIdx ->
+                            val cached = continuousPageCache[pageIdx]
+                            LaunchedEffect(localPdf, pageIdx) {
+                                if (continuousPageCache[pageIdx] == null) {
+                                    val rendered = PdfEngine.renderPage(localPdf!!, pageIdx, targetWidthPx = 1080)
+                                    if (rendered != null) {
+                                        // Evict far-away pages to keep RAM lean
+                                        if (continuousPageCache.size >= 8) {
+                                            val farthest = continuousPageCache.keys.maxByOrNull { kotlin.math.abs(it - pageIdx) }
+                                            if (farthest != null && farthest != pageIdx) continuousPageCache.remove(farthest)
+                                        }
+                                        continuousPageCache[pageIdx] = rendered
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (cached != null) {
+                                                Modifier.aspectRatio((cached.width.toFloat() / cached.height.coerceAtLeast(1)).coerceIn(0.45f, 2.2f))
+                                            } else {
+                                                Modifier.height(420.dp)
+                                            }
+                                        )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (cached != null) {
+                                        Image(
+                                            bitmap = cached.asImageBitmap(),
+                                            contentDescription = "Trang ${pageIdx + 1}",
+                                            contentScale = ContentScale.FillBounds,
+                                            colorFilter = if (invertNightMode) invertFilter else null,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = g.accentCyan)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(8.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xAA0F172A))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text("${pageIdx + 1} / $pageCount", color = Color.White, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else if (pageBitmap == null) {
                     Text("Không thể hiển thị trang PDF này", color = g.textSecondary)
                 } else {
@@ -477,6 +581,72 @@ fun PdfStudioScreen(
                 }
             }
 
+            // Optional Page Thumbnail Strip (Quick Visual Jumping)
+            if (showThumbnails && pageCount > 1 && localPdf != null) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(pageCount, key = { "thumb_$it" }) { idx ->
+                        val thumb = thumbnailCache[idx]
+                        LaunchedEffect(localPdf, idx) {
+                            if (thumbnailCache[idx] == null) {
+                                val t = PdfEngine.renderPage(localPdf!!, idx, targetWidthPx = 180)
+                                if (t != null) {
+                                    if (thumbnailCache.size >= 24) {
+                                        val far = thumbnailCache.keys.maxByOrNull { kotlin.math.abs(it - idx) }
+                                        if (far != null && far != idx) thumbnailCache.remove(far)
+                                    }
+                                    thumbnailCache[idx] = t
+                                }
+                            }
+                        }
+                        val active = idx == currentPage
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = if (active) 2.dp else 1.dp,
+                                    color = if (active) g.accentCyan else g.glassBorderBottom,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .background(Color.White)
+                                .clickable {
+                                    currentPage = idx
+                                    if (isContinuousScroll) {
+                                        scope.launch { continuousListState.animateScrollToItem(idx) }
+                                    }
+                                }
+                                .padding(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(width = 48.dp, height = 64.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb.asImageBitmap(),
+                                        contentDescription = "Thumb ${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                    )
+                                } else {
+                                    Text("${idx + 1}", fontSize = 11.sp, color = Color.DarkGray)
+                                }
+                            }
+                            Text(
+                                "${idx + 1}",
+                                fontSize = 10.sp,
+                                color = if (active) g.accentCyan else Color(0xFF0F172A)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Page Scrubber + Annotation Toolbar
             GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -486,16 +656,34 @@ fun PdfStudioScreen(
                 Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                     if (pageCount > 1) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(enabled = currentPage > 0, onClick = { currentPage-- }, modifier = Modifier.size(32.dp)) {
+                            IconButton(
+                                enabled = currentPage > 0,
+                                onClick = {
+                                    currentPage--
+                                    if (isContinuousScroll) scope.launch { continuousListState.animateScrollToItem(currentPage) }
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
                                 Icon(Icons.Rounded.ChevronLeft, contentDescription = "Trang trước", tint = g.textPrimary)
                             }
                             Slider(
                                 value = currentPage.toFloat(),
-                                onValueChange = { currentPage = it.toInt().coerceIn(0, pageCount - 1) },
+                                onValueChange = {
+                                    val target = it.toInt().coerceIn(0, pageCount - 1)
+                                    currentPage = target
+                                    if (isContinuousScroll) scope.launch { continuousListState.scrollToItem(target) }
+                                },
                                 valueRange = 0f..(pageCount - 1).toFloat(),
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(enabled = currentPage < pageCount - 1, onClick = { currentPage++ }, modifier = Modifier.size(32.dp)) {
+                            IconButton(
+                                enabled = currentPage < pageCount - 1,
+                                onClick = {
+                                    currentPage++
+                                    if (isContinuousScroll) scope.launch { continuousListState.animateScrollToItem(currentPage) }
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
                                 Icon(Icons.Rounded.ChevronRight, contentDescription = "Trang sau", tint = g.textPrimary)
                             }
                         }
@@ -506,20 +694,35 @@ fun PdfStudioScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PdfToolChip(Icons.Rounded.PanTool, "Xem", activeTool == AnnotationTool.NONE) {
+                        PdfToolChip(Icons.Rounded.ViewAgenda, if (isContinuousScroll) "Cuộn dọc" else "Từng trang", isContinuousScroll && activeTool == AnnotationTool.NONE) {
+                            isContinuousScroll = !isContinuousScroll
+                            if (isContinuousScroll) {
+                                activeTool = AnnotationTool.NONE
+                                scope.launch { continuousListState.scrollToItem(currentPage) }
+                            }
+                        }
+                        PdfToolChip(Icons.Rounded.ViewCarousel, "Trang nhỏ", showThumbnails) {
+                            showThumbnails = !showThumbnails
+                        }
+                        PdfToolChip(Icons.Rounded.PanTool, "Zoom", !isContinuousScroll && activeTool == AnnotationTool.NONE) {
+                            isContinuousScroll = false
                             activeTool = AnnotationTool.NONE
                         }
                         PdfToolChip(Icons.Rounded.Draw, "Bút vẽ", activeTool == AnnotationTool.PEN) {
+                            isContinuousScroll = false
                             activeTool = AnnotationTool.PEN
                         }
                         PdfToolChip(Icons.Rounded.BorderColor, "Highlight", activeTool == AnnotationTool.HIGHLIGHT) {
+                            isContinuousScroll = false
                             activeTool = AnnotationTool.HIGHLIGHT
                         }
                         PdfToolChip(Icons.Rounded.StickyNote2, "Ghi chú", activeTool == AnnotationTool.NOTE) {
+                            isContinuousScroll = false
                             activeTool = AnnotationTool.NOTE
                             onMessage("Chạm vào vị trí bất kỳ trên trang để gắn ghi chú")
                         }
                         PdfToolChip(Icons.Rounded.EditNote, "Ký tên", activeTool == AnnotationTool.SIGNATURE) {
+                            isContinuousScroll = false
                             activeTool = AnnotationTool.SIGNATURE
                             showSignaturePad = true
                         }

@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">OmniSuite Pro</string>
+    <string name="sc_scan_short">Quét PDF</string>
+    <string name="sc_scan_long">Quét tài liệu Camera → PDF A4</string>
+    <string name="sc_word_short">Tạo Word</string>
+    <string name="sc_word_long">Tạo mới tài liệu Word (.docx)</string>
+    <string name="sc_media_short">Đổi/Cắt MP3</string>
+    <string name="sc_media_long">Studio Đổi đuôi Video &amp; Cắt MP3</string>
+    <string name="sc_vault_short">Kho ẩn</string>
+    <string name="sc_vault_long">Mở Kho Bảo Mật AES-256</string>
 </resources>
