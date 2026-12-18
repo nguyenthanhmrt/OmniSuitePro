@@ -138,6 +138,7 @@ sealed class ActiveViewer {
     data object Scanner : ActiveViewer()
     data class MediaConverter(val initialTab: Int = 0, val preselectedFile: OmniFileItem? = null) : ActiveViewer()
     data class QrStudio(val initialText: String = "") : ActiveViewer()
+    data class PhotoCollage(val initialPhotos: List<OmniFileItem> = emptyList()) : ActiveViewer()
 }
 
 fun ActiveViewer.tabLabelOrNull(): String? = when (this) {

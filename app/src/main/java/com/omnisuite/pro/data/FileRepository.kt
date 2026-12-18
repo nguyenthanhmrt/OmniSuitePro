@@ -1,8 +1,12 @@
 package com.omnisuite.pro.data
 
+import android.app.PendingIntent
+import android.app.WallpaperManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -588,13 +592,81 @@ class FileRepository(private val context: Context) {
         return f.renameTo(target)
     }
 
+    fun notifyMediaScanner(file: File) {
+        runCatching {
+            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+        }
+    }
+
     fun deleteFile(item: OmniFileItem): Boolean {
+        var deleted = false
         val f = File(item.path)
-        if (f.exists() && f.delete()) return true
-        val uriStr = item.uriString ?: return false
+        if (f.exists() && f.delete()) {
+            deleted = true
+            notifyMediaScanner(f)
+        }
+        val uriStr = item.uriString
+        if (!uriStr.isNullOrBlank() && uriStr.startsWith("content://")) {
+            val rows = runCatching {
+                context.contentResolver.delete(Uri.parse(uriStr), null, null)
+            }.getOrDefault(0)
+            if (rows > 0) deleted = true
+        }
+        return deleted
+    }
+
+    /**
+     * Tạo PendingIntent xóa chuẩn Android 11+ (MediaStore.createDeleteRequest) khi ứng dụng chưa có quyền ghi trực tiếp.
+     */
+    fun buildMediaStoreDeleteRequest(items: List<OmniFileItem>): PendingIntent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val uris = items.mapNotNull { it.uriString }
+            .filter { it.startsWith("content://") }
+            .map { Uri.parse(it) }
+        if (uris.isEmpty()) return null
         return runCatching {
-            context.contentResolver.delete(Uri.parse(uriStr), null, null) > 0
-        }.getOrDefault(false)
+            MediaStore.createDeleteRequest(context.contentResolver, uris)
+        }.getOrNull()
+    }
+
+    fun shareMultipleFiles(items: List<OmniFileItem>) {
+        if (items.isEmpty()) return
+        if (items.size == 1) {
+            shareFile(items.first())
+            return
+        }
+        runCatching {
+            val uris = ArrayList<Uri>()
+            items.forEach { item ->
+                val f = File(item.path)
+                val u = if (f.exists()) {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                } else if (!item.uriString.isNullOrBlank()) {
+                    Uri.parse(item.uriString)
+                } else null
+                if (u != null) uris.add(u)
+            }
+            if (uris.isEmpty()) return
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = if (items.all { it.category == FileCategory.IMAGE }) "image/*" else "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "Chia sẻ ${uris.size} tệp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    suspend fun setWallpaperFromItem(item: OmniFileItem): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val local = ensureLocalFile(item) ?: error("Không thể đọc ảnh")
+            val bmp = BitmapFactory.decodeFile(local.absolutePath) ?: error("Không giải mã được ảnh")
+            try {
+                WallpaperManager.getInstance(context).setBitmap(bmp)
+            } finally {
+                bmp.recycle()
+            }
+        }
     }
 
     fun shareFile(item: OmniFileItem) {

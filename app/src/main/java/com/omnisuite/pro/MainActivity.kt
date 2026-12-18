@@ -76,6 +76,7 @@ import com.omnisuite.pro.ui.screens.MediaConverterScreen
 import com.omnisuite.pro.ui.screens.MediaHubScreen
 import com.omnisuite.pro.ui.screens.MusicPlayerScreen
 import com.omnisuite.pro.ui.screens.PdfStudioScreen
+import com.omnisuite.pro.ui.screens.PhotoCollageScreen
 import com.omnisuite.pro.ui.screens.PptxEditorScreen
 import com.omnisuite.pro.ui.screens.QrStudioScreen
 import com.omnisuite.pro.ui.screens.TextDocEditorScreen
@@ -316,11 +317,18 @@ private fun OmniSuiteRoot(
 
                             MainTab.MEDIA -> MediaHubScreen(
                                 state = state,
+                                repo = viewModel.repo,
                                 onOpenFile = { viewModel.openFile(it) },
                                 onPlayMusicQueue = { q, idx -> viewModel.openMusicQueue(q, idx) },
                                 onCreatePlaylist = { viewModel.createPlaylist(it) },
                                 onAddTrackToPlaylist = { pid, path -> viewModel.addTrackToPlaylist(pid, path) },
                                 onDeletePlaylist = { viewModel.deletePlaylist(it) },
+                                onOpenPhotoCollage = { picks -> viewModel.openPhotoCollage(picks) },
+                                onBatchDeleteToTrash = { picks -> viewModel.deleteItemsToTrash(picks) },
+                                onBatchPermanentDeleted = { viewModel.refreshFiles() },
+                                onBatchImagesToPdf = { picks -> viewModel.convertImagesToPdf(picks, "AnhGhep_${System.currentTimeMillis() % 1000}") },
+                                onBatchLockVault = { picks -> viewModel.lockMultipleIntoVault(picks) },
+                                onMessage = { viewModel.showMessage(it) },
                                 bottomPadding = bottomPad
                             )
 
@@ -334,6 +342,7 @@ private fun OmniSuiteRoot(
                                 onOpenScanner = { viewModel.openDocumentScanner() },
                                 onOpenMediaConverter = { tabIdx -> viewModel.openMediaConverter(tabIdx) },
                                 onOpenQrStudio = { initial -> viewModel.openQrStudio(initial) },
+                                onOpenPhotoCollage = { viewModel.openPhotoCollage() },
                                 onOpenSystemPicker = openSystemPicker,
                                 onMergePdfs = { items, out -> viewModel.mergePdfs(items, out) },
                                 onSplitPdf = { item, range, out -> viewModel.splitPdf(item, range, out) },
@@ -481,6 +490,22 @@ private fun OmniSuiteRoot(
                 initialItem = viewer.file,
                 gallery = viewer.gallery,
                 repo = viewModel.repo,
+                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                onDeleteToTrash = { viewModel.deleteItem(it) },
+                onDeletePermanentDone = { viewModel.refreshFiles() },
+                onRenamePhoto = { item, newName -> viewModel.renameItem(item, newName) },
+                onLockInVault = { viewModel.lockItemIntoVault(it, deleteOriginal = false) },
+                onExportToPdf = { viewModel.exportSingleImageToPdf(it) },
+                onPhotosChanged = { viewModel.refreshFiles() },
+                onClose = { viewModel.closeViewer() },
+                onMessage = { viewModel.showMessage(it) }
+            )
+
+            is ActiveViewer.PhotoCollage -> PhotoCollageScreen(
+                allPhotos = state.allFiles.filter { it.category == FileCategory.IMAGE },
+                initialPhotos = viewer.initialPhotos,
+                repo = viewModel.repo,
+                onCollageCreated = { f -> viewModel.openCreatedImageFile(f) },
                 onClose = { viewModel.closeViewer() },
                 onMessage = { viewModel.showMessage(it) }
             )

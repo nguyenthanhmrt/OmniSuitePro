@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CallMerge
@@ -109,6 +110,7 @@ fun ToolsScreen(
     onOpenScanner: () -> Unit,
     onOpenMediaConverter: (Int) -> Unit,
     onOpenQrStudio: (String) -> Unit = {},
+    onOpenPhotoCollage: () -> Unit = {},
     onOpenSystemPicker: () -> Unit,
     onMergePdfs: (List<OmniFileItem>, String) -> Unit,
     onSplitPdf: (OmniFileItem, String, String) -> Unit,
@@ -319,6 +321,15 @@ fun ToolsScreen(
                     }
                 }
             }
+        }
+        item {
+            ToolRowCard(
+                icon = Icons.Rounded.AutoAwesomeMosaic,
+                accent = g.accentViolet,
+                title = "Ghép Ảnh Collage Studio (2–6 ảnh)",
+                subtitle = "Ghép lưới / ngang / dọc, chỉnh viền & bo góc, xuất ảnh sắc nét",
+                onClick = onOpenPhotoCollage
+            )
         }
         item {
             ToolRowCard(

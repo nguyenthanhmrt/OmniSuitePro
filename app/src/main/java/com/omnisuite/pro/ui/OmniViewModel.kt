@@ -252,6 +252,62 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeViewer = ActiveViewer.QrStudio(initialText)) }
     }
 
+    fun openPhotoCollage(initialPhotos: List<OmniFileItem> = emptyList()) {
+        _uiState.update { it.copy(activeViewer = ActiveViewer.PhotoCollage(initialPhotos)) }
+    }
+
+    fun openCreatedImageFile(file: File) {
+        refreshFiles()
+        openFile(
+            OmniFileItem(
+                id = file.absolutePath,
+                name = file.name,
+                path = file.absolutePath,
+                uriString = Uri.fromFile(file).toString(),
+                extension = file.extension.lowercase(),
+                mimeType = "image/jpeg",
+                sizeBytes = file.length(),
+                lastModified = file.lastModified(),
+                category = FileCategory.IMAGE
+            )
+        )
+    }
+
+    fun deleteItemsToTrash(items: List<OmniFileItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var count = 0
+            items.forEach { item ->
+                if (storagePro.moveToTrash(item).isSuccess || repo.deleteFile(item)) count++
+            }
+            withContext(Dispatchers.Main) {
+                showMessage("Đã chuyển $count/${items.size} ảnh vào Thùng rác (lưu 30 ngày)")
+                refreshFiles()
+            }
+        }
+    }
+
+    fun lockMultipleIntoVault(items: List<OmniFileItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var count = 0
+            items.forEach { item ->
+                val local = repo.ensureLocalFile(item)
+                if (local != null && vault.lockFile(item, local, deleteOriginal = false).isSuccess) {
+                    count++
+                }
+            }
+            withContext(Dispatchers.Main) {
+                showMessage("Đã mã hóa AES-256 $count ảnh vào Kho Bảo Mật")
+                refreshFiles()
+            }
+        }
+    }
+
+    fun exportSingleImageToPdf(item: OmniFileItem) {
+        convertImagesToPdf(listOf(item), "${item.name.substringBeforeLast('.')}_pdf")
+    }
+
     fun exportAppBackup() {
         viewModelScope.launch {
             val dest = File(repo.getWorkspaceDir(), "Backups")
